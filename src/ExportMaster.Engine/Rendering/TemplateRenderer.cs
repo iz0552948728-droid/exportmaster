@@ -1,4 +1,3 @@
-using System.Text;
 using ExportMaster.Core;
 using ExportMaster.Template.Diagnostics;
 using ExportMaster.Template.Parsing.Ast;
@@ -26,45 +25,104 @@ public sealed class TemplateRenderer
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
     }
 
-    /// <summary>Собирает тело выходного файла.</summary>
+    /// <summary>Собирает тело выходного файла в текст.</summary>
     public string Render(
         IReadOnlyList<TemplateNode> body,
         RenderContext context,
         List<Diagnostic> diagnostics)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var sink = new TextSink(context.Settings.NewLine);
+        RenderTo(sink, body, context, diagnostics);
+
+        return sink.ToString();
+    }
+
+    /// <summary>
+    /// Собирает тело шаблона в заданный приёмник.
+    /// </summary>
+    /// <remarks>
+    /// Текст тела переносится как есть, заменяются только специальные поля. Переводы
+    /// строк разбиваются здесь, а не в приёмнике: для книги Excel это переход
+    /// на следующую строку листа, а не символ в ячейке.
+    /// </remarks>
+    public void RenderTo(
+        IOutputSink sink,
+        IReadOnlyList<TemplateNode> body,
+        RenderContext context,
+        List<Diagnostic> diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(diagnostics);
-
-        var builder = new StringBuilder();
 
         foreach (var node in body)
         {
             switch (node)
             {
                 case TextNode text:
-                    builder.Append(text.Text);
+                    WriteLines(sink, text.Text);
                     break;
 
                 case CallNode call:
-                    builder.Append(RenderCall(call, context, diagnostics));
+                    WriteCall(sink, call, context, diagnostics);
                     break;
             }
         }
-
-        return NormalizeNewLines(builder.ToString(), context.Settings.NewLine);
     }
 
-    /// <summary>Вычисляет одно поле в текст.</summary>
+    /// <summary>Вычисляет одно поле в текст — для имени файла и имени листа.</summary>
     public string RenderCall(CallNode call, RenderContext context, List<Diagnostic> diagnostics)
     {
         ArgumentNullException.ThrowIfNull(call);
+        ArgumentNullException.ThrowIfNull(context);
 
-        return call.Name switch
+        var sink = new TextSink(context.Settings.NewLine);
+        WriteCall(sink, call, context, diagnostics);
+
+        return sink.ToString();
+    }
+
+    /// <summary>Пишет одно специальное поле в приёмник.</summary>
+    private void WriteCall(IOutputSink sink, CallNode call, RenderContext context, List<Diagnostic> diagnostics)
+    {
+        if (string.Equals(call.Name, TableField, StringComparison.Ordinal))
         {
-            TableField => RenderTable(call, context, diagnostics),
-            _ => Evaluate(call, context, diagnostics).Text,
-        };
+            WriteTable(sink, call, context, diagnostics);
+            return;
+        }
+
+        sink.Text(Evaluate(call, context, diagnostics).Text);
+    }
+
+    /// <summary>Разбивает текст шаблона на строки: перевод строки — это конец строки.</summary>
+    private static void WriteLines(IOutputSink sink, string text)
+    {
+        var start = 0;
+
+        for (var index = 0; index < text.Length; index++)
+        {
+            var symbol = text[index];
+
+            if (symbol != '\r' && symbol != '\n')
+            {
+                continue;
+            }
+
+            sink.Text(text[start..index]);
+            sink.EndRow();
+
+            if (symbol == '\r' && index + 1 < text.Length && text[index + 1] == '\n')
+            {
+                index++;
+            }
+
+            start = index + 1;
+        }
+
+        sink.Text(text[start..]);
     }
 
     private ResolvedValue Evaluate(CallNode call, RenderContext context, List<Diagnostic> diagnostics)
@@ -130,11 +188,10 @@ public sealed class TemplateRenderer
         };
 
     /// <summary>
-    /// <c>TABLE(колонки, строки, функция, формат [, угол])</c> — единственное поле,
-    /// порождающее сетку, а не одно значение. Поэтому оно само расставляет разделители
-    /// ячеек и переводы строк.
+    /// <c>TABLE(колонки, строки, функция, формат, разделитель)</c> — единственное поле,
+    /// порождающее сетку, а не одно значение.
     /// </summary>
-    private string RenderTable(CallNode call, RenderContext context, List<Diagnostic> diagnostics)
+    private void WriteTable(IOutputSink sink, CallNode call, RenderContext context, List<Diagnostic> diagnostics)
     {
         if (call.Arguments.Count != 5)
         {
@@ -144,7 +201,8 @@ public sealed class TemplateRenderer
                     + "заголовки строк, функцию данных, формат и разделитель ячеек.",
                 call.Span));
 
-            return _resolver.Resolve(call, context).Text;
+            sink.Text(_resolver.Resolve(call, context).Text);
+            return;
         }
 
         var columnAxis = ReadAxis(call.Arguments[0]);
@@ -153,7 +211,8 @@ public sealed class TemplateRenderer
         if (columnAxis is null || rowAxis is null)
         {
             // Имена осей проверяет SemanticValidator; здесь просто нечего рисовать.
-            return _resolver.Resolve(call, context).Text;
+            sink.Text(_resolver.Resolve(call, context).Text);
+            return;
         }
 
         // Разделитель ячеек задаётся пятым аргументом: у разных таблиц одного
@@ -165,36 +224,41 @@ public sealed class TemplateRenderer
         var columns = _resolver.AxisLength(columnAxis.Value, context);
         var rows = _resolver.AxisLength(rowAxis.Value, context);
 
-        var builder = new StringBuilder();
+        sink.BeginTable(delimiter);
 
         // Строка заголовков: значения оси колонок приходят из данных, вписать их
         // в шаблон вручную нельзя, поэтому их печатает сама таблица. В ячейке на
-        // пересечении заголовков стоит единица измерения оси сбора данных.
-        builder.Append(_resolver.TableCorner(columnAxis.Value, rowAxis.Value, context));
+        // пересечении заголовков стоят единицы измерения колонок и строк.
+        sink.Cell(_resolver.TableCorner(columnAxis.Value, rowAxis.Value, context), null, null);
 
         for (var column = 0; column < columns; column++)
         {
-            builder.Append(delimiter).Append(_resolver.AxisHeader(columnAxis.Value, column, context));
+            sink.Cell(_resolver.AxisHeader(columnAxis.Value, column, context), null, null);
         }
 
         for (var row = 0; row < rows; row++)
         {
-            // Перевод строки ставится перед строкой, а не после: после последней
+            // Конец строки ставится перед строкой, а не после: после последней
             // строки таблицы его быть не должно — его поставит сам шаблон.
-            builder.Append('\n').Append(_resolver.AxisHeader(rowAxis.Value, row, context));
+            sink.EndRow();
+            sink.Cell(_resolver.AxisHeader(rowAxis.Value, row, context), null, null);
 
             for (var column = 0; column < columns; column++)
             {
                 var value = _resolver.Cell(function, columnAxis.Value, column, rowAxis.Value, row, context);
 
-                builder.Append(delimiter).Append(
-                    !value.IsUnset && value.Number is { } number && format is not null
-                        ? number.ToString(format.Value, context.Settings.NumberFormat)
-                        : value.Text);
+                if (!value.IsUnset && value.Number is { } number && format is not null)
+                {
+                    sink.Cell(number.ToString(format.Value, context.Settings.NumberFormat), number, format.Value);
+                }
+                else
+                {
+                    sink.Cell(value.Text, null, null);
+                }
             }
         }
 
-        return builder.ToString();
+        sink.EndTable();
     }
 
     private static Dimensions? ReadAxis(Argument argument)
@@ -220,39 +284,4 @@ public sealed class TemplateRenderer
         _ => string.Empty,
     };
 
-    /// <summary>
-    /// Приводит переводы строк к выбранному виду. Шаблон мог быть сохранён в редакторе
-    /// с любым соглашением, а результат должен быть предсказуем.
-    /// </summary>
-    private static string NormalizeNewLines(string text, string newLine)
-    {
-        var builder = new StringBuilder(text.Length);
-
-        for (var index = 0; index < text.Length; index++)
-        {
-            var symbol = text[index];
-
-            if (symbol == '\r')
-            {
-                builder.Append(newLine);
-
-                if (index + 1 < text.Length && text[index + 1] == '\n')
-                {
-                    index++;
-                }
-
-                continue;
-            }
-
-            if (symbol == '\n')
-            {
-                builder.Append(newLine);
-                continue;
-            }
-
-            builder.Append(symbol);
-        }
-
-        return builder.ToString();
-    }
 }
