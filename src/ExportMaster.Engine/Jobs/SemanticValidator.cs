@@ -88,7 +88,7 @@ public static class SemanticValidator
         switch (call.Name)
         {
             case GroupValueField:
-                ValidateGroupValue(call, available, diagnostics);
+                ValidateGroupValue(call, available, fixedAxes, diagnostics);
                 break;
 
             case TableField:
@@ -226,7 +226,8 @@ public static class SemanticValidator
 
     private static void ValidateGroupValue(
         CallNode call,
-        IReadOnlyList<Dimensions> groupBy,
+        IReadOnlyList<Dimensions> available,
+        IReadOnlyList<Dimensions> fixedAxes,
         List<Diagnostic> diagnostics)
     {
         if (call.Arguments.Count != 1)
@@ -242,14 +243,21 @@ public static class SemanticValidator
         var argument = call.Arguments[0];
         var axis = ReadAxis(argument, diagnostics);
 
-        if (axis is { } dimension && !groupBy.Contains(dimension))
+        if (axis is not { } dimension || available.Contains(dimension))
         {
-            diagnostics.Add(Diagnostic.Error(
-                DiagnosticCode.ExpectedArgument,
-                $"Ось {dimension} не указана ни в GROUPBY, ни в GROUPSHEET, "
-                    + "поэтому текущего значения у неё нет.",
-                argument.Span));
+            return;
         }
+
+        // Ось листов в имени файла — отдельный случай: она указана, но имя у книги
+        // одно на все листы, а значение этой оси у каждого листа своё.
+        var message = fixedAxes.Contains(dimension)
+            ? $"Ось {dimension} указана в GROUPSHEET, то есть делит книгу на листы. "
+                + "В имени файла её значения нет: имя у книги одно на все листы. "
+                + "Перенесите ось в GROUPBY, если файлы должны делиться по ней."
+            : $"Ось {dimension} не указана ни в GROUPBY, ни в GROUPSHEET, "
+                + "поэтому текущего значения у неё нет.";
+
+        diagnostics.Add(Diagnostic.Error(DiagnosticCode.ExpectedArgument, message, argument.Span));
     }
 
     private static IEnumerable<CallNode> Descend(CallNode call)

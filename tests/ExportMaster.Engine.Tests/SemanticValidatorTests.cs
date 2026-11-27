@@ -103,6 +103,41 @@ public class SemanticValidatorTests
         }
     }
 
+    [Fact]
+    public void SheetAxisInFileNameIsRejectedWithItsOwnReason()
+    {
+        // Ось указана, но делит книгу на листы: у книги одно имя на все листы.
+        var diagnostics = ValidateWithSheets(
+            "{FILENAME(\"m_\", {GROUPVALUE(\"FREQ\")}, \".xlsx\")}\n{GROUPBY(\"POL1\")}\n{GROUPSHEET(\"FREQ\")}",
+            "текст");
+
+        var error = Assert.Single(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("GROUPSHEET", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SheetAxisIsAcceptedInTheBody()
+    {
+        var diagnostics = ValidateWithSheets(
+            "{FILENAME(\"m.xlsx\")}\n{GROUPBY(\"POL1\")}\n{GROUPSHEET(\"FREQ\")}",
+            "Частота: {GROUPVALUE(\"FREQ\")}");
+
+        Assert.Empty(diagnostics);
+    }
+
+    private static List<Diagnostic> ValidateWithSheets(string header, string body)
+    {
+        var parsed = TemplateParser.Parse($"[MDHEADER]\n{header}\n[/MDHEADER]\n{body}");
+        Assert.False(parsed.HasErrors);
+
+        var diagnostics = new List<Diagnostic>();
+        var settings = HeaderSettings.Parse(parsed.Document.Header, diagnostics);
+        Assert.Empty(diagnostics);
+
+        SemanticValidator.Validate(parsed.Document, settings.GroupBy, settings.GroupSheet, diagnostics);
+        return diagnostics;
+    }
+
     private static List<Diagnostic> Validate(string header, string body)
     {
         var parsed = TemplateParser.Parse($"[MDHEADER]\n{header}\n[/MDHEADER]\n{body}");
