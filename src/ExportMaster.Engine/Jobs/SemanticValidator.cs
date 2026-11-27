@@ -27,32 +27,77 @@ public static class SemanticValidator
     private const string GroupValueField = "GROUPVALUE";
     private const string TableField = "TABLE";
     private const string HeaderFieldName = "FIELD";
+    private const string FileNameField = "FILENAME";
 
     public static void Validate(
         TemplateDocument document,
         IReadOnlyList<Dimensions> groupBy,
         List<Diagnostic> diagnostics)
+        => Validate(document, groupBy, [], diagnostics);
+
+    /// <summary>
+    /// Проверяет смысл шаблона по осям разбиения книг и листов.
+    /// </summary>
+    /// <remarks>
+    /// Оси книг и листов вместе фиксируют всё, кроме двух измерений таблицы, поэтому
+    /// для <c>GROUPVALUE</c> и для осей таблицы они равноправны. Исключение — имя
+    /// файла: книга одна на все свои листы, и значения осей листов в её имени нет.
+    /// </remarks>
+    public static void Validate(
+        TemplateDocument document,
+        IReadOnlyList<Dimensions> groupBy,
+        IReadOnlyList<Dimensions> groupSheet,
+        List<Diagnostic> diagnostics)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(groupBy);
+        ArgumentNullException.ThrowIfNull(groupSheet);
         ArgumentNullException.ThrowIfNull(diagnostics);
 
-        foreach (var call in EnumerateCalls(document))
+        var fixedAxes = groupBy.Concat(groupSheet).ToArray();
+
+        foreach (var field in document.Header)
         {
-            switch (call.Name)
+            // В имени файла доступны только оси книг: листов в книге много,
+            // а имя у неё одно.
+            var available = string.Equals(field.Name, FileNameField, StringComparison.Ordinal)
+                ? groupBy
+                : fixedAxes;
+
+            foreach (var call in Descend(field))
             {
-                case GroupValueField:
-                    ValidateGroupValue(call, groupBy, diagnostics);
-                    break;
-
-                case TableField:
-                    ValidateTable(call, groupBy, diagnostics);
-                    break;
-
-                case HeaderFieldName:
-                    ValidateHeaderField(call, diagnostics);
-                    break;
+                Check(call, available, fixedAxes, diagnostics);
             }
+        }
+
+        foreach (var node in document.Body.OfType<CallNode>())
+        {
+            foreach (var call in Descend(node))
+            {
+                Check(call, fixedAxes, fixedAxes, diagnostics);
+            }
+        }
+    }
+
+    private static void Check(
+        CallNode call,
+        IReadOnlyList<Dimensions> available,
+        IReadOnlyList<Dimensions> fixedAxes,
+        List<Diagnostic> diagnostics)
+    {
+        switch (call.Name)
+        {
+            case GroupValueField:
+                ValidateGroupValue(call, available, diagnostics);
+                break;
+
+            case TableField:
+                ValidateTable(call, fixedAxes, diagnostics);
+                break;
+
+            case HeaderFieldName:
+                ValidateHeaderField(call, diagnostics);
+                break;
         }
     }
 
@@ -140,8 +185,8 @@ public static class SemanticValidator
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Ось {axis} указана в GROUPBY, поэтому в вырезке она зафиксирована "
-                    + "и осью таблицы быть не может.",
+                $"Ось {axis} указана в GROUPBY или GROUPSHEET, поэтому в вырезке она "
+                    + "зафиксирована и осью таблицы быть не может.",
                 argument.Span));
         }
     }
@@ -201,28 +246,9 @@ public static class SemanticValidator
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Ось {dimension} не указана в GROUPBY, поэтому текущего значения у неё нет.",
+                $"Ось {dimension} не указана ни в GROUPBY, ни в GROUPSHEET, "
+                    + "поэтому текущего значения у неё нет.",
                 argument.Span));
-        }
-    }
-
-    /// <summary>Обходит все специальные поля шаблона, включая вложенные в аргументы.</summary>
-    private static IEnumerable<CallNode> EnumerateCalls(TemplateDocument document)
-    {
-        foreach (var field in document.Header)
-        {
-            foreach (var call in Descend(field))
-            {
-                yield return call;
-            }
-        }
-
-        foreach (var node in document.Body.OfType<CallNode>())
-        {
-            foreach (var call in Descend(node))
-            {
-                yield return call;
-            }
         }
     }
 

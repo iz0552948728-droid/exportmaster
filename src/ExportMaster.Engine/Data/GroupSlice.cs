@@ -61,16 +61,32 @@ public sealed class GroupSlice
     /// <summary>
     /// Ключ результирующего файла: значения осей разбиения (ТЗ п. 4.3.3, поле 3).
     /// </summary>
-    public string Key(AxisValueFormatter formatter)
+    public string Key(AxisValueFormatter formatter, IReadOnlyList<Dimensions>? axes = null)
     {
         ArgumentNullException.ThrowIfNull(formatter);
 
-        return string.Join(';', GroupAxes.Select(axis =>
+        return string.Join(';', (axes ?? GroupAxes).Select(axis =>
         {
             var descriptor = DescriptorOf(axis);
             var value = descriptor is null ? string.Empty : formatter.Format(descriptor.Value.Descriptor, descriptor.Value.Index);
             return $"{axis}={value}";
         }));
+    }
+
+    /// <summary>Значения перечисленных осей разбиения в виде текста.</summary>
+    public IEnumerable<string> Values(AxisValueFormatter formatter, IReadOnlyList<Dimensions> axes)
+    {
+        ArgumentNullException.ThrowIfNull(formatter);
+        ArgumentNullException.ThrowIfNull(axes);
+
+        foreach (var axis in axes)
+        {
+            var descriptor = DescriptorOf(axis);
+
+            yield return descriptor is null
+                ? string.Empty
+                : formatter.Format(descriptor.Value.Descriptor, descriptor.Value.Index);
+        }
     }
 
     /// <summary>

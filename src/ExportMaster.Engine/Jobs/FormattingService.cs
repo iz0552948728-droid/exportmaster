@@ -1,5 +1,6 @@
 using ExportMaster.Core;
 using ExportMaster.Engine.Data;
+using ExportMaster.Engine.Output;
 using ExportMaster.Engine.Rendering;
 using ExportMaster.Formats;
 using ExportMaster.Template.Diagnostics;
@@ -43,7 +44,7 @@ public sealed class FormattingService
         }
 
         var header = HeaderSettings.Parse(parsed.Document.Header, diagnostics);
-        SemanticValidator.Validate(parsed.Document, header.GroupBy, diagnostics);
+        SemanticValidator.Validate(parsed.Document, header.GroupBy, header.GroupSheet, diagnostics);
 
         if (HasErrors(diagnostics))
         {
@@ -54,7 +55,7 @@ public sealed class FormattingService
         {
             // Файл данных не задан: формируется один файл с заглушками.
             var stub = new StubValueResolver(request.StubStyle);
-            return Render(request, header, parsed.Document, stub, slice: null, diagnostics);
+            return Render(request, header, parsed.Document, stub, [], diagnostics);
         }
 
         MatrixFile matrix;
@@ -67,7 +68,7 @@ public sealed class FormattingService
             return Failed(request, diagnostics, exception.Message);
         }
 
-        if (!ValidateAgainstMatrix(matrix, header.GroupBy, diagnostics))
+        if (!ValidateAgainstMatrix(matrix, header, diagnostics))
         {
             return Failed(request, diagnostics, "Шаблон не соответствует файлу данных; см. журнал.");
         }
@@ -75,9 +76,16 @@ public sealed class FormattingService
         var resolver = new MatrixValueResolver(matrix);
         var lines = new List<ResultLine>();
 
-        foreach (var slice in GroupIterator.Enumerate(matrix, header.GroupBy))
+        // Оси книг идут первыми, оси листов — следом: последняя ось списка меняется
+        // чаще всего, поэтому подряд идущие вырезки складываются в одну книгу.
+        var axes = header.GroupBy.Concat(header.GroupSheet).ToArray();
+        var sheetsPerBook = header.GroupSheet
+            .Select(axis => matrix.Axes[matrix.IndexOfAxis(axis)].Length)
+            .Aggregate(1, (total, length) => total * length);
+
+        foreach (var book in GroupIterator.Enumerate(matrix, axes).Chunk(sheetsPerBook))
         {
-            var result = Render(request, header, parsed.Document, resolver, slice, diagnostics);
+            var result = Render(request, header, parsed.Document, resolver, book, diagnostics);
             lines.AddRange(result.Lines);
         }
 
@@ -85,21 +93,26 @@ public sealed class FormattingService
     }
 
     /// <summary>
-    /// Формирует один выходной файл — по вырезке либо по заглушкам.
+    /// Формирует один выходной файл: книгу с листами по числу вырезок либо
+    /// текстовый файл по единственной вырезке. Пустой список вырезок — заглушки.
     /// </summary>
     private static FormatJobResult Render(
         FormatRequest request,
         HeaderSettings header,
         TemplateDocument document,
         IValueResolver resolver,
-        GroupSlice? slice,
+        IReadOnlyList<GroupSlice> book,
         List<Diagnostic> diagnostics)
     {
         var renderer = new TemplateRenderer(resolver);
-        var context = new RenderContext(header.Output) { Slice = slice };
+        var first = book.Count > 0 ? book[0] : null;
+        var context = new RenderContext(header.Output) { Slice = first };
+
         // Ключ разбирает программа заказчика, поэтому в нём, как и в имени файла,
-        // дробные числа всегда с точкой.
-        var key = slice?.Key(new AxisValueFormatter(header.Output.ForNames()))
+        // дробные числа всегда с точкой. Листы в ключ не входят: вырезку файла
+        // определяют оси книг.
+        var names = new AxisValueFormatter(header.Output.ForNames());
+        var key = first?.Key(names, header.GroupBy)
             ?? string.Join(';', header.GroupBy.Select(axis => $"{axis}=*"));
 
         // Замечания источника значений относятся именно к этому файлу: по ним
@@ -115,7 +128,42 @@ public sealed class FormattingService
             return Single(ResultLine.Failure(request.Id, key, string.Empty, "Поле FILENAME дало пустое имя файла."), diagnostics);
         }
 
-        var content = renderer.Render(document.Body, context, local);
+        var workbook = IsWorkbook(fileName);
+
+        if (header.GroupSheet.Count > 0 && !workbook)
+        {
+            diagnostics.AddRange(local);
+            return Single(
+                ResultLine.Failure(
+                    request.Id,
+                    key,
+                    fileName,
+                    "GROUPSHEET разбивает книгу на листы, а имя файла не оканчивается на .xlsx: "
+                        + "в текстовом файле листов не бывает."),
+                diagnostics);
+        }
+
+        var sheets = new List<SheetGrid>();
+        var content = string.Empty;
+
+        var sheetSlices = book.Count > 0 ? book.Cast<GroupSlice?>().ToArray() : [null];
+
+        foreach (var slice in sheetSlices)
+        {
+            var sheetContext = new RenderContext(header.Output) { Slice = slice };
+
+            if (workbook)
+            {
+                var sink = new GridSink();
+                renderer.RenderTo(sink, document.Body, sheetContext, local);
+                sheets.Add(new SheetGrid(SheetName(slice, header, names), sink.Rows()));
+            }
+            else
+            {
+                content = renderer.Render(document.Body, sheetContext, local);
+            }
+        }
+
         local.AddRange(resolver.Diagnostics.Skip(reportedBefore));
         diagnostics.AddRange(local);
 
@@ -138,7 +186,15 @@ public sealed class FormattingService
         try
         {
             Directory.CreateDirectory(request.TargetDirectory);
-            File.WriteAllText(path, content, header.Output.Encoding);
+
+            if (workbook)
+            {
+                WorkbookWriter.Write(path, sheets);
+            }
+            else
+            {
+                File.WriteAllText(path, content, header.Output.Encoding);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -150,15 +206,34 @@ public sealed class FormattingService
         return Single(ResultLine.Success(request.Id, key, fileName), diagnostics);
     }
 
+    /// <summary>Форма выходного файла выбирается по расширению из поля FILENAME.</summary>
+    private static bool IsWorkbook(string fileName) =>
+        fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Имя листа: значения осей разбиения листов через пробел. Книга из одного листа
+    /// имени не получает — там нечего различать.
+    /// </summary>
+    private static string SheetName(GroupSlice? slice, HeaderSettings header, AxisValueFormatter names)
+    {
+        if (slice is null || header.GroupSheet.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(' ', slice.Values(names, header.GroupSheet));
+    }
+
     /// <summary>
     /// Сверяет оси шаблона с описателями файла: то, что нельзя проверить без данных.
     /// </summary>
     private static bool ValidateAgainstMatrix(
         MatrixFile matrix,
-        IReadOnlyList<Dimensions> groupBy,
+        HeaderSettings header,
         List<Diagnostic> diagnostics)
     {
         var before = diagnostics.Count;
+        var groupBy = header.GroupBy.Concat(header.GroupSheet).ToArray();
 
         foreach (var axis in groupBy)
         {
@@ -176,12 +251,14 @@ public sealed class FormattingService
         // строками и колонками таблицы.
         var expected = matrix.Axes.Count - 2;
 
-        if (groupBy.Count != expected)
+        if (groupBy.Length != expected)
         {
+            var lists = header.GroupSheet.Count > 0 ? "GROUPBY и GROUPSHEET вместе должны содержать" : "GROUPBY должен содержать";
+
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Матрица имеет {matrix.Axes.Count} измерений, поэтому GROUPBY должен содержать "
-                    + $"{expected} осей, а содержит {groupBy.Count}.",
+                $"Матрица имеет {matrix.Axes.Count} измерений, поэтому {lists} "
+                    + $"{expected} осей, а содержит {groupBy.Length}.",
                 default));
         }
 

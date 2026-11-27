@@ -14,18 +14,29 @@ public sealed class HeaderSettings
     private HeaderSettings(
         CallNode? fileName,
         IReadOnlyList<Dimensions> groupBy,
+        IReadOnlyList<Dimensions> groupSheet,
         OutputSettings output)
     {
         FileName = fileName;
         GroupBy = groupBy;
+        GroupSheet = groupSheet;
         Output = output;
     }
 
     /// <summary>Способ формирования имени выходного файла (ТЗ п. 4.4.4).</summary>
     public CallNode? FileName { get; }
 
-    /// <summary>Оси, по которым идёт итерирование (ТЗ п. 4.4.5).</summary>
+    /// <summary>Оси, по которым идёт итерирование (ТЗ п. 4.4.5): каждая комбинация — свой файл.</summary>
     public IReadOnlyList<Dimensions> GroupBy { get; }
+
+    /// <summary>
+    /// Оси, по которым внутри книги Excel разбиваются листы.
+    /// </summary>
+    /// <remarks>
+    /// Пусто — в книге один лист. Вместе с <see cref="GroupBy"/> эти оси должны
+    /// покрывать все измерения матрицы, кроме двух: оставшиеся две и образуют таблицу.
+    /// </remarks>
+    public IReadOnlyList<Dimensions> GroupSheet { get; }
 
     /// <summary>Настройки выходного файла.</summary>
     public OutputSettings Output { get; }
@@ -37,6 +48,7 @@ public sealed class HeaderSettings
 
         CallNode? fileName = null;
         var groupBy = new List<Dimensions>();
+        var groupSheet = new List<Dimensions>();
 
         var decimalSeparator = ".";
         var axisFormats = new Dictionary<Dimensions, string>();
@@ -53,7 +65,11 @@ public sealed class HeaderSettings
                     break;
 
                 case "GROUPBY":
-                    ReadGroupBy(field, groupBy, diagnostics);
+                    ReadAxisList(field, groupBy, diagnostics);
+                    break;
+
+                case "GROUPSHEET":
+                    ReadAxisList(field, groupSheet, diagnostics);
                     break;
 
                 case "DELIMITER":
@@ -114,7 +130,16 @@ public sealed class HeaderSettings
             Encoding = encoding,
         };
 
-        return new HeaderSettings(fileName, groupBy, output);
+        foreach (var axis in groupSheet.Where(groupBy.Contains))
+        {
+            diagnostics.Add(Diagnostic.Error(
+                DiagnosticCode.ExpectedArgument,
+                $"Ось {axis} указана и в GROUPBY, и в GROUPSHEET: делить одновременно "
+                    + "книги и листы она не может.",
+                default));
+        }
+
+        return new HeaderSettings(fileName, groupBy, groupSheet, output);
     }
 
     /// <summary>Собирает имя выходного файла, вычисляя аргументы поля FILENAME.</summary>
@@ -175,7 +200,7 @@ public sealed class HeaderSettings
         return builder.ToString().Trim();
     }
 
-    private static void ReadGroupBy(CallNode field, List<Dimensions> target, List<Diagnostic> diagnostics)
+    private static void ReadAxisList(CallNode field, List<Dimensions> target, List<Diagnostic> diagnostics)
     {
         foreach (var argument in field.Arguments)
         {
@@ -190,7 +215,7 @@ public sealed class HeaderSettings
             {
                 diagnostics.Add(Diagnostic.Error(
                     DiagnosticCode.ExpectedArgument,
-                    "Аргументом GROUPBY должно быть имя оси.",
+                    $"Аргументом {field.Name} должно быть имя оси.",
                     argument.Span));
 
                 continue;
@@ -210,7 +235,7 @@ public sealed class HeaderSettings
             {
                 diagnostics.Add(Diagnostic.Warning(
                     DiagnosticCode.ExpectedArgument,
-                    $"Ось {name} указана в GROUPBY повторно.",
+                    $"Ось {name} указана в {field.Name} повторно.",
                     argument.Span));
 
                 continue;

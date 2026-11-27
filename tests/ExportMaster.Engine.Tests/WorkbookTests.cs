@@ -1,0 +1,172 @@
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
+using ExportMaster.Engine.Jobs;
+
+namespace ExportMaster.Engine.Tests;
+
+/// <summary>
+/// Вывод в книгу Excel: разбиение на листы, отступы и числовые ячейки.
+/// </summary>
+/// <remarks>
+/// Образец ред. 1.5 от автора формата: POL1(2) × FREQ(21) × POS(59) × DATA(33).
+/// Разбиение по поляризации даёт две книги, по частоте — 21 лист в каждой.
+/// </remarks>
+public class WorkbookTests : IDisposable
+{
+    private const string Template = """
+        [MDHEADER]
+        {FILENAME("m_", {GROUPVALUE("POL1")}, ".xlsx")}
+        {GROUPBY("POL1")}
+        {GROUPSHEET("FREQ")}
+        [/MDHEADER]
+        Вид измерения:{FIELD("MeasurementType", 1)}
+        Частота:{GROUPVALUE("FREQ")}
+
+        {TABLE("POS", "DATA", "AMP", "0.000", ";")}
+        """;
+
+    private readonly string _directory = Directory.CreateTempSubdirectory("exportmaster-xlsx").FullName;
+    private readonly string _target;
+
+    public WorkbookTests()
+    {
+        _target = Path.Combine(_directory, "out");
+        Directory.CreateDirectory(_target);
+    }
+
+    [Fact]
+    public void OneWorkbookPerBookAxisValue()
+    {
+        var result = Run();
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "m_V.xlsx", "m_H.xlsx" }, result.Lines.Select(line => line.File));
+
+        // Оси листов в ключ не входят: вырезку файла определяют оси книг.
+        Assert.Equal("POL1=V", result.Lines[0].Key);
+    }
+
+    [Fact]
+    public void SheetsAreNamedAfterTheSheetAxis()
+    {
+        Run();
+        var names = SheetNames("m_V.xlsx");
+
+        Assert.Equal(21, names.Count);
+        Assert.Equal("2.490GHz", names[0]);
+        Assert.Equal("2.690GHz", names[^1]);
+    }
+
+    [Fact]
+    public void IndentLeavesEmptyCellsBeforeTheValue()
+    {
+        Run();
+        var row = Row("m_V.xlsx", sheet: 0, row: 0);
+
+        // Отступ 1 — одна пустая ячейка между текстом и значением.
+        Assert.Equal("Вид измерения:", row["A1"]);
+        Assert.Equal(string.Empty, row["B1"]);
+        Assert.Equal("БЗП", row["C1"]);
+    }
+
+    [Fact]
+    public void TableCellsAreNumbersWithTheFormatFromTheTemplate()
+    {
+        Run();
+
+        using var document = SpreadsheetDocument.Open(Path.Combine(_target, "m_V.xlsx"), false);
+        var part = document.WorkbookPart!;
+
+        // Значение из первой строки таблицы: число, а не текст, иначе по столбцу
+        // нельзя построить график.
+        var cell = part.WorksheetParts.First()
+            .Worksheet.Descendants<Cell>()
+            .First(c => c.StyleIndex is not null);
+
+        Assert.Equal(CellValues.Number, cell.DataType!.Value);
+        Assert.True(double.TryParse(cell.CellValue!.Text, System.Globalization.CultureInfo.InvariantCulture, out _));
+
+        var formats = part.WorkbookStylesPart!.Stylesheet.NumberingFormats!
+            .Cast<NumberingFormat>()
+            .Select(format => format.FormatCode!.Value)
+            .ToArray();
+
+        Assert.Equal(["0.000"], formats);
+    }
+
+    [Fact]
+    public void SheetsAreRefusedForATextFile()
+    {
+        // В текстовом файле листов не бывает — молча склеивать их нельзя.
+        var result = Run(Template.Replace(".xlsx", ".csv", StringComparison.Ordinal));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.All(result.Lines, line => Assert.Equal(1, line.Code));
+        Assert.Empty(Directory.GetFiles(_target));
+    }
+
+    [Fact]
+    public void SheetAxisIsNotAvailableInTheFileName()
+    {
+        // Книга одна на все свои листы, значения оси листов в её имени нет.
+        var result = Run("""
+            [MDHEADER]
+            {FILENAME("m_", {GROUPVALUE("FREQ")}, ".xlsx")}
+            {GROUPBY("POL1")}
+            {GROUPSHEET("FREQ")}
+            [/MDHEADER]
+            {TABLE("POS", "DATA", "AMP", "0.000", ";")}
+            """);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Empty(Directory.GetFiles(_target));
+    }
+
+    [Fact]
+    public void AxisCannotDivideBooksAndSheetsAtOnce()
+    {
+        var result = Run(Template.Replace("{GROUPSHEET(\"FREQ\")}", "{GROUPSHEET(\"POL1\")}", StringComparison.Ordinal));
+
+        Assert.Equal(2, result.ExitCode);
+    }
+
+    private FormatJobResult Run(string? template = null)
+    {
+        var path = Path.Combine(_directory, "template.md");
+        File.WriteAllText(path, template ?? Template);
+
+        return new FormattingService().Execute(new FormatRequest
+        {
+            TemplatePath = path,
+            TargetDirectory = _target,
+            Id = "1",
+            SourcePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa-1.5.mtx"),
+        });
+    }
+
+    private IReadOnlyList<string> SheetNames(string file)
+    {
+        using var document = SpreadsheetDocument.Open(Path.Combine(_target, file), false);
+
+        return document.WorkbookPart!.Workbook.Sheets!
+            .Cast<Sheet>()
+            .Select(sheet => sheet.Name!.Value!)
+            .ToArray();
+    }
+
+    private Dictionary<string, string> Row(string file, int sheet, int row)
+    {
+        using var document = SpreadsheetDocument.Open(Path.Combine(_target, file), false);
+        var part = document.WorkbookPart!.WorksheetParts.ElementAt(sheet);
+
+        return part.Worksheet.Descendants<Row>().ElementAt(row)
+            .Elements<Cell>()
+            .ToDictionary(cell => cell.CellReference!.Value!, cell => cell.CellValue?.Text ?? string.Empty);
+    }
+
+    public void Dispose()
+    {
+        Directory.Delete(_directory, recursive: true);
+        GC.SuppressFinalize(this);
+    }
+}
