@@ -267,6 +267,44 @@ public class EndToEndTests : IDisposable
         Assert.Contains("-86,35", lines[1], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void IndentShiftsTheValueByColumns()
+    {
+        // Второй аргумент — отступ: в тексте это столько же разделителей,
+        // сколько автор шаблона написал бы руками как «;;;».
+        var result = Run(Header("Вид измерения: {FIELD(\"MeasurementType\", 3)}"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "Вид измерения: ;;;Сечение",
+            File.ReadAllText(Path.Combine(_target, "a.txt")).TrimEnd('\n'));
+    }
+
+    [Fact]
+    public void FieldWithoutIndentIsUnchanged()
+    {
+        var result = Run(Header("Вид измерения: {FIELD(\"MeasurementType\")}"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "Вид измерения: Сечение",
+            File.ReadAllText(Path.Combine(_target, "a.txt")).TrimEnd('\n'));
+    }
+
+    [Fact]
+    public void IndentOnValueIsAllowedToo()
+    {
+        var result = Run(Header("{FORMAT(\"0.00\", AMP({VALUE(0, 0, 0, 0, 0, 0, 0, 0)}))}|{VALUE(0, 0, 0, 0, 0, 0, 0, 0, 2)}"));
+
+        Assert.Equal(1, result.ExitCode);
+
+        // VALUE на комплексных данных сам по себе не выводится — важно, что отступ
+        // не сбил разбор аргументов: ошибка именно про величину, а не про их число.
+        Assert.Contains(
+            result.Diagnostics,
+            d => d.Message.Contains("AMP", StringComparison.Ordinal));
+    }
+
     /// <summary>Шаблон из одного поля: выводится только оно.</summary>
     private static string Header(string field) => $$"""
         [MDHEADER]

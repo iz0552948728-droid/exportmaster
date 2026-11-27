@@ -191,13 +191,15 @@ public sealed class MatrixValueResolver : IValueResolver
     /// </summary>
     private ResolvedValue ResolveHeaderField(CallNode call, RenderContext context)
     {
-        if (call.Arguments.Count != 1)
+        var arguments = FieldIndent.Without(call);
+
+        if (arguments.Count != 1)
         {
             Report(call, $"Поле {HeaderFieldName} принимает ровно одно имя поля заголовка.");
             return Unresolved(call, context);
         }
 
-        var name = call.Arguments[0] switch
+        var name = arguments[0] switch
         {
             StringArgument text => text.Value,
             IdentifierArgument identifier => identifier.Name,
@@ -254,9 +256,10 @@ public sealed class MatrixValueResolver : IValueResolver
         matrix = _matrix;
         value = default;
 
+        var arguments = FieldIndent.Without(call);
         var axes = Enum.GetValues<Dimensions>();
 
-        if (call.Arguments.Count != axes.Length)
+        if (arguments.Count != axes.Length)
         {
             Report(call, $"Поле {ValueField} ожидает {axes.Length} индексов — по одному на каждый тип значения.");
             return false;
@@ -266,7 +269,7 @@ public sealed class MatrixValueResolver : IValueResolver
 
         for (var position = 0; position < axes.Length; position++)
         {
-            if (call.Arguments[position] is not NumberArgument number)
+            if (arguments[position] is not NumberArgument number)
             {
                 Report(call, $"Индексы в поле {ValueField} должны быть числами.");
                 return false;

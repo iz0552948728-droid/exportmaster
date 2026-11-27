@@ -1,4 +1,5 @@
 using ExportMaster.Core;
+using ExportMaster.Engine.Rendering;
 using ExportMaster.Formats;
 using ExportMaster.Template.Diagnostics;
 using ExportMaster.Template.Parsing.Ast;
@@ -62,17 +63,20 @@ public static class SemanticValidator
     /// </summary>
     private static void ValidateHeaderField(CallNode call, List<Diagnostic> diagnostics)
     {
-        if (call.Arguments.Count != 1)
+        var arguments = FieldIndent.Without(call);
+
+        if (arguments.Count != 1)
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Поле {HeaderFieldName} принимает ровно одно имя поля заголовка.",
+                $"Поле {HeaderFieldName} принимает ровно одно имя поля заголовка."
+                    + FieldIndent.Hint(HeaderFieldName),
                 call.Span));
 
             return;
         }
 
-        var argument = call.Arguments[0];
+        var argument = arguments[0];
 
         var name = argument switch
         {

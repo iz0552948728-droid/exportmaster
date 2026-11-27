@@ -94,6 +94,15 @@ public sealed class TemplateRenderer
             return;
         }
 
+        // Отступ относится к выводу, а не к значению, поэтому его расставляет
+        // рендерер, а не источник значений.
+        var indent = FieldIndent.Of(call);
+
+        if (indent > 0)
+        {
+            sink.Indent(indent);
+        }
+
         sink.Text(Evaluate(call, context, diagnostics).Text);
     }
 
