@@ -44,4 +44,7 @@ public enum DiagnosticCode
 
     /// <summary>Числовой литерал записан неверно.</summary>
     InvalidNumber = 13,
+
+    /// <summary>Комментарий <c>&lt;!--</c> не закрыт до конца файла.</summary>
+    UnterminatedComment = 14,
 }

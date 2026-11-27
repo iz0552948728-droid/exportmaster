@@ -128,6 +128,89 @@ public class TemplateParserTests
         Assert.Equal("до;;после", TemplateSplitterTests.BodyText(result));
     }
 
+    /// <summary>Комментарии маркдауна: пояснения автора шаблона, не попадающие в отчёт.</summary>
+    public class Comments
+    {
+        [Fact]
+        public void CommentIsNotCopiedToTheOutput()
+        {
+            var result = Parse("до <!-- пояснение --> после");
+
+            Assert.False(result.HasErrors);
+            Assert.Equal("до  после", TemplateSplitterTests.BodyText(result));
+        }
+
+        [Fact]
+        public void CommentOwningItsLineTakesTheLineWithIt()
+        {
+            // Иначе на месте пояснения осталась бы пустая строка отчёта.
+            var result = Parse("первая\n   <!-- пояснение -->\nвторая");
+
+            Assert.False(result.HasErrors);
+            Assert.Equal("первая\nвторая", TemplateSplitterTests.BodyText(result));
+        }
+
+        [Fact]
+        public void CommentMaySpanSeveralLines()
+        {
+            var result = Parse("первая\n<!-- одна\nдругая -->\nвторая");
+
+            Assert.False(result.HasErrors);
+            Assert.Equal("первая\nвторая", TemplateSplitterTests.BodyText(result));
+        }
+
+        [Fact]
+        public void CommentIsAllowedInTheHeader()
+        {
+            var result = TemplateParser.Parse(
+                "[MDHEADER]\n<!-- имя файла -->\n{FILENAME(\"a.csv\")}\n[/MDHEADER]\nтекст");
+
+            Assert.False(result.HasErrors);
+            Assert.Equal("FILENAME", Assert.Single(result.Document.Header).Name);
+        }
+
+        [Fact]
+        public void FieldInsideCommentIsNotParsed()
+        {
+            // Закомментированное поле не поле: иначе комментарий нельзя было бы
+            // использовать по прямому назначению — временно убрать строку.
+            var result = Parse("<!-- {FIELD(\"НетТакогоПоля\")} -->текст");
+
+            Assert.False(result.HasErrors);
+            Assert.Empty(result.Document.Body.OfType<CallNode>());
+        }
+
+        [Fact]
+        public void UnterminatedCommentIsReported()
+        {
+            // Молча съеденный хвост шаблона выглядел бы как успешно сформированный файл.
+            var result = Parse("текст <!-- пояснение без конца\nещё строка");
+
+            Assert.Single(result.Diagnostics, d => d.Code == DiagnosticCode.UnterminatedComment);
+        }
+
+        [Fact]
+        public void AngleBracketOutsideCommentIsOrdinaryText()
+        {
+            var result = Parse("1 < 2 и 3 > 2");
+
+            Assert.False(result.HasErrors);
+            Assert.Equal("1 < 2 и 3 > 2", TemplateSplitterTests.BodyText(result));
+        }
+
+        [Fact]
+        public void CommentMarkerInsideStringIsNotAComment()
+        {
+            var result = Parse("{FILENAME(\"<!--\", \".csv\")}");
+
+            Assert.False(result.HasErrors);
+            var call = Assert.Single(result.Document.Body.OfType<CallNode>());
+            Assert.Equal("<!--", Assert.IsType<StringArgument>(call.Arguments[0]).Value);
+        }
+
+        private static ParseResult Parse(string body) => TemplateParser.Parse(Header + body);
+    }
+
     private static ParseResult Parse(string body) => TemplateParser.Parse(Header + body);
 
     private static CallNode SingleCall(ParseResult result) =>

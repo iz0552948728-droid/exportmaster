@@ -16,7 +16,14 @@ namespace ExportMaster.Template.Lexing;
 /// </remarks>
 internal sealed class TemplateLexer
 {
+    /// <summary>Начало комментария маркдауна.</summary>
+    private const string CommentOpen = "<!--";
+
+    /// <summary>Конец комментария маркдауна.</summary>
+    private const string CommentClose = "-->";
+
     private readonly string _text;
+    private readonly int _start;
     private readonly int _end;
     private readonly List<Diagnostic> _diagnostics;
 
@@ -30,6 +37,7 @@ internal sealed class TemplateLexer
     internal TemplateLexer(string text, int start, int end, int startLine, List<Diagnostic> diagnostics)
     {
         _text = text;
+        _start = start;
         _end = end;
         _diagnostics = diagnostics;
         _position = start;
@@ -79,6 +87,12 @@ internal sealed class TemplateLexer
 
         while (!AtEnd)
         {
+            if (Current == '<' && Matches(CommentOpen))
+            {
+                SkipComment(builder);
+                continue;
+            }
+
             if (Current == '{')
             {
                 if (Next == '{')
@@ -129,6 +143,117 @@ internal sealed class TemplateLexer
             builder.ToString(),
             startSpan with { Length = _position - startSpan.Start });
     }
+
+    /// <summary>
+    /// Пропускает комментарий маркдауна <c>&lt;!-- … --&gt;</c>: в результирующий файл
+    /// он не попадает и полем не считается.
+    /// </summary>
+    /// <remarks>
+    /// Шаблон — обычный маркдаун-файл, и пояснения в нём пишут принятым для маркдауна
+    /// способом. Комментарий, занявший строку целиком, уносит её с собой вместе
+    /// с переводом строки: иначе на его месте в отчёте осталась бы пустая строка.
+    /// Внутри специального поля комментарии не ищутся — там <c>&lt;</c> значит сам себя.
+    /// </remarks>
+    private void SkipComment(StringBuilder builder)
+    {
+        var span = Here(CommentOpen.Length);
+        var close = _text.IndexOf(CommentClose, _position + CommentOpen.Length, StringComparison.Ordinal);
+
+        if (close < 0 || close + CommentClose.Length > _end)
+        {
+            // Не закрытый комментарий съел бы остаток шаблона молча: всё, что ниже,
+            // просто не попало бы в отчёт, а файл выглядел бы сформированным.
+            _diagnostics.Add(Diagnostic.Error(
+                DiagnosticCode.UnterminatedComment,
+                $"Комментарий открыт {CommentOpen}, но не закрыт {CommentClose}.",
+                span));
+
+            while (!AtEnd)
+            {
+                Advance();
+            }
+
+            return;
+        }
+
+        var commentEnd = close + CommentClose.Length;
+        var ownsLine = OwnsItsLine(commentEnd);
+
+        while (_position < commentEnd)
+        {
+            Advance();
+        }
+
+        if (!ownsLine)
+        {
+            return;
+        }
+
+        TrimLineIndent(builder);
+
+        while (!AtEnd && (Current == ' ' || Current == '\t'))
+        {
+            Advance();
+        }
+
+        if (!AtEnd && Current == '\r')
+        {
+            Advance();
+        }
+
+        if (!AtEnd && Current == '\n')
+        {
+            Advance();
+        }
+    }
+
+    /// <summary>Комментарий занимает свою строку целиком: кроме пробелов, в ней ничего нет.</summary>
+    private bool OwnsItsLine(int commentEnd)
+    {
+        for (var index = _position - 1; index >= _start; index--)
+        {
+            var character = _text[index];
+            if (character is '\n' or '\r')
+            {
+                break;
+            }
+
+            if (!char.IsWhiteSpace(character))
+            {
+                return false;
+            }
+        }
+
+        for (var index = commentEnd; index < _end; index++)
+        {
+            var character = _text[index];
+            if (character is '\n' or '\r')
+            {
+                return true;
+            }
+
+            if (!char.IsWhiteSpace(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Снимает отступ строки, которую целиком занял комментарий.</summary>
+    private static void TrimLineIndent(StringBuilder builder)
+    {
+        while (builder.Length > 0 && builder[^1] is ' ' or '\t')
+        {
+            builder.Length--;
+        }
+    }
+
+    /// <summary>Текст на текущей позиции начинается с указанного слова.</summary>
+    private bool Matches(string word) =>
+        _position + word.Length <= _end
+            && string.CompareOrdinal(_text, _position, word, 0, word.Length) == 0;
 
     private Token? ReadLeftBrace()
     {
