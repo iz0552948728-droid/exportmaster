@@ -19,6 +19,8 @@ public static class FieldIndent
     {
         ["FIELD"] = 1,
         ["VALUE"] = 8,
+        ["GROUPVALUE"] = 1,
+        ["FORMAT"] = 2,
     };
 
     /// <summary>Отступ, заданный полем; ноль, если его нет.</summary>
@@ -36,6 +38,17 @@ public static class FieldIndent
 
         return Present(call) ? call.Arguments.Take(call.Arguments.Count - 1).ToArray() : call.Arguments;
     }
+
+    /// <summary>Отступ у поля задан.</summary>
+    public static bool IsPresent(CallNode call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+
+        return Present(call);
+    }
+
+    /// <summary>Поле вообще умеет отступ.</summary>
+    public static bool Allows(string field) => Arity.ContainsKey(field);
 
     /// <summary>Описание допустимой записи — для сообщений об ошибках.</summary>
     public static string Hint(string field) =>

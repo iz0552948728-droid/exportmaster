@@ -28,6 +28,7 @@ public static class SemanticValidator
     private const string TableField = "TABLE";
     private const string HeaderFieldName = "FIELD";
     private const string FileNameField = "FILENAME";
+    private const string IndentField = "INDENT";
 
     public static void Validate(
         TemplateDocument document,
@@ -68,6 +69,9 @@ public static class SemanticValidator
             {
                 Check(call, available, fixedAxes, diagnostics);
             }
+
+            // В заголовке столбцов нет: ни отступ, ни INDENT там ничего не значат.
+            CheckIndentPlacement(field, allowedOnRoot: false, diagnostics);
         }
 
         foreach (var node in document.Body.OfType<CallNode>())
@@ -76,6 +80,8 @@ public static class SemanticValidator
             {
                 Check(call, fixedAxes, fixedAxes, diagnostics);
             }
+
+            CheckIndentPlacement(node, allowedOnRoot: true, diagnostics);
         }
     }
 
@@ -93,6 +99,10 @@ public static class SemanticValidator
 
             case TableField:
                 ValidateTable(call, fixedAxes, diagnostics);
+                break;
+
+            case IndentField:
+                ValidateIndent(call, diagnostics);
                 break;
 
             case HeaderFieldName:
@@ -230,17 +240,20 @@ public static class SemanticValidator
         IReadOnlyList<Dimensions> fixedAxes,
         List<Diagnostic> diagnostics)
     {
-        if (call.Arguments.Count != 1)
+        var arguments = FieldIndent.Without(call);
+
+        if (arguments.Count != 1)
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Поле {GroupValueField} принимает ровно одно имя оси.",
+                $"Поле {GroupValueField} принимает ровно одно имя оси."
+                    + FieldIndent.Hint(GroupValueField),
                 call.Span));
 
             return;
         }
 
-        var argument = call.Arguments[0];
+        var argument = arguments[0];
         var axis = ReadAxis(argument, diagnostics);
 
         if (axis is not { } dimension || available.Contains(dimension))
@@ -258,6 +271,69 @@ public static class SemanticValidator
                 + "поэтому текущего значения у неё нет.";
 
         diagnostics.Add(Diagnostic.Error(DiagnosticCode.ExpectedArgument, message, argument.Span));
+    }
+
+    /// <summary>
+    /// Отступ относится к столбцам выходной строки, поэтому задаётся полю,
+    /// стоящему в строке шаблона само по себе.
+    /// </summary>
+    /// <remarks>
+    /// Молча пропущенный отступ у вложенного поля — худший случай: автор шаблона
+    /// видит в файле ровно то, чего не просил, и причины не видит.
+    /// </remarks>
+    private static void CheckIndentPlacement(CallNode root, bool allowedOnRoot, List<Diagnostic> diagnostics)
+    {
+        foreach (var call in Descend(root))
+        {
+            var isRoot = ReferenceEquals(call, root);
+
+            if (isRoot && allowedOnRoot)
+            {
+                continue;
+            }
+
+            if (string.Equals(call.Name, IndentField, StringComparison.Ordinal))
+            {
+                diagnostics.Add(Diagnostic.Error(
+                    DiagnosticCode.ExpectedArgument,
+                    allowedOnRoot
+                        ? $"Поле {IndentField} задаёт отступ строки и не может стоять внутри другого поля."
+                        : $"Поле {IndentField} в заголовке шаблона смысла не имеет: столбцов там нет.",
+                    call.Span));
+
+                continue;
+            }
+
+            if (!FieldIndent.IsPresent(call))
+            {
+                continue;
+            }
+
+            diagnostics.Add(Diagnostic.Error(
+                DiagnosticCode.ExpectedArgument,
+                allowedOnRoot
+                    ? $"Отступ у поля {call.Name} здесь не действует: его задают полю, которое "
+                        + $"стоит в строке шаблона само по себе — {root.Name}, — либо отдельным полем {IndentField}."
+                    : $"Отступ у поля {call.Name} в заголовке шаблона смысла не имеет: столбцов там нет.",
+                call.Arguments[^1].Span));
+        }
+    }
+
+    /// <summary><c>INDENT(число)</c> — одно целое неотрицательное число.</summary>
+    private static void ValidateIndent(CallNode call, List<Diagnostic> diagnostics)
+    {
+        if (call.Arguments.Count == 1
+            && call.Arguments[0] is NumberArgument number
+            && number.Value >= 0
+            && number.Value == Math.Floor(number.Value))
+        {
+            return;
+        }
+
+        diagnostics.Add(Diagnostic.Error(
+            DiagnosticCode.ExpectedArgument,
+            $"Поле {IndentField} принимает одно целое число — отступ в столбцах.",
+            call.Span));
     }
 
     private static IEnumerable<CallNode> Descend(CallNode call)

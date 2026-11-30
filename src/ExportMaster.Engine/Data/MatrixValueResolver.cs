@@ -129,7 +129,8 @@ public sealed class MatrixValueResolver : IValueResolver
     /// <summary>Текущее значение оси разбиения (ТЗ п. 4.4.5).</summary>
     private ResolvedValue ResolveGroupValue(CallNode call, RenderContext context)
     {
-        var axis = ReadAxis(call.Arguments.Count == 1 ? call.Arguments[0] : null);
+        var arguments = FieldIndent.Without(call);
+        var axis = ReadAxis(arguments.Count == 1 ? arguments[0] : null);
 
         if (axis is null)
         {

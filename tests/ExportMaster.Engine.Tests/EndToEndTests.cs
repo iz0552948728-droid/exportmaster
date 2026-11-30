@@ -305,6 +305,41 @@ public class EndToEndTests : IDisposable
             d => d.Message.Contains("AMP", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void IndentFieldShiftsWhateverFollows()
+    {
+        // INDENT годится там, где собственного отступа у поля нет, — даже перед текстом.
+        var result = Run(Header("Вид измерения:{INDENT(3)}конец"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "Вид измерения:;;;конец",
+            File.ReadAllText(Path.Combine(_target, "a.txt")).TrimEnd('\n'));
+    }
+
+    [Fact]
+    public void IndentOnFormatShiftsTheFormattedValue()
+    {
+        var result = Run(Header("Начало: {FORMAT(\"0.00\", 3.14159, 2)}"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "Начало: ;;3.14",
+            File.ReadAllText(Path.Combine(_target, "a.txt")).TrimEnd('\n'));
+    }
+
+    [Fact]
+    public void IndentOnGroupValueShiftsTheAxisValue()
+    {
+        var result = Run(Header("Луч: {GROUPVALUE(\"BEAM\", 2)}"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.StartsWith(
+            "Луч: ;;",
+            File.ReadAllText(Path.Combine(_target, "a.txt")),
+            StringComparison.Ordinal);
+    }
+
     /// <summary>Шаблон из одного поля: выводится только оно.</summary>
     private static string Header(string field) => $$"""
         [MDHEADER]

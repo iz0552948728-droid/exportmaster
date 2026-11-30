@@ -17,6 +17,7 @@ public sealed class TemplateRenderer
 {
     private const string FormatField = "FORMAT";
     private const string TableField = "TABLE";
+    private const string IndentField = "INDENT";
 
     private readonly IValueResolver _resolver;
 
@@ -94,6 +95,18 @@ public sealed class TemplateRenderer
             return;
         }
 
+        // Отступ сам по себе: годится там, где у поля своего отступа нет, —
+        // перед обычным текстом, перед встроенной функцией, в пустой ячейке.
+        if (string.Equals(call.Name, IndentField, StringComparison.Ordinal))
+        {
+            if (ReadIndent(call, diagnostics) is { } columns)
+            {
+                sink.Indent(columns);
+            }
+
+            return;
+        }
+
         // Отступ относится к выводу, а не к значению, поэтому его расставляет
         // рендерер, а не источник значений.
         var indent = FieldIndent.Of(call);
@@ -104,6 +117,25 @@ public sealed class TemplateRenderer
         }
 
         sink.Text(Evaluate(call, context, diagnostics).Text);
+    }
+
+    /// <summary><c>INDENT(число)</c> — число столбцов; при ошибке возвращает null.</summary>
+    private static int? ReadIndent(CallNode call, List<Diagnostic> diagnostics)
+    {
+        if (call.Arguments.Count == 1
+            && call.Arguments[0] is NumberArgument number
+            && number.Value >= 0
+            && number.Value == Math.Floor(number.Value))
+        {
+            return (int)number.Value;
+        }
+
+        diagnostics.Add(Diagnostic.Error(
+            DiagnosticCode.ExpectedArgument,
+            $"Поле {IndentField} принимает одно целое число — отступ в столбцах.",
+            call.Span));
+
+        return null;
     }
 
     /// <summary>Разбивает текст шаблона на строки: перевод строки — это конец строки.</summary>
@@ -150,27 +182,30 @@ public sealed class TemplateRenderer
     /// </summary>
     private ResolvedValue EvaluateFormat(CallNode call, RenderContext context, List<Diagnostic> diagnostics)
     {
-        if (call.Arguments.Count != 2)
+        var arguments = FieldIndent.Without(call);
+
+        if (arguments.Count != 2)
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
-                $"Поле {FormatField} принимает два аргумента: строку формата и значение.",
+                $"Поле {FormatField} принимает два аргумента: строку формата и значение."
+                    + FieldIndent.Hint(FormatField),
                 call.Span));
 
             return _resolver.Resolve(call, context);
         }
 
-        if (call.Arguments[0] is not StringArgument format)
+        if (arguments[0] is not StringArgument format)
         {
             diagnostics.Add(Diagnostic.Error(
                 DiagnosticCode.ExpectedArgument,
                 $"Первым аргументом {FormatField} должна быть строка формата.",
-                call.Arguments[0].Span));
+                arguments[0].Span));
 
             return _resolver.Resolve(call, context);
         }
 
-        var value = EvaluateArgument(call.Arguments[1], context, diagnostics);
+        var value = EvaluateArgument(arguments[1], context, diagnostics);
 
         // Незаданное значение форматированию не подлежит: оно выводится словами
         // (ТЗ п. 4.4.7). Строка формата тут ни при чём — форматировать нечего.

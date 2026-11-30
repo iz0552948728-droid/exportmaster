@@ -125,6 +125,59 @@ public class SemanticValidatorTests
         Assert.Empty(diagnostics);
     }
 
+    [Fact]
+    public void IndentInsideAnotherFieldIsRejected()
+    {
+        // Молча пропущенный отступ — худший случай: в файле не то, что просили,
+        // и причины не видно.
+        var diagnostics = Validate(
+            "{FILENAME(\"a.csv\")}\n{GROUPBY(\"POL1\")}",
+            "{FORMAT(\"0.0\", {FIELD(\"IFBW\", 4)})}");
+
+        var error = Assert.Single(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("FORMAT", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void IndentOnTheOutermostFieldIsAccepted()
+    {
+        var diagnostics = Validate(
+            "{FILENAME(\"a.csv\")}\n{GROUPBY(\"POL1\")}",
+            "{FORMAT(\"0.0\", {FIELD(\"IFBW\")}, 4)} и {GROUPVALUE(\"POL1\", 2)}");
+
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact]
+    public void IndentInTheHeaderIsRejected()
+    {
+        var diagnostics = Validate(
+            "{FILENAME(\"a_\", {FIELD(\"AuxIdentifier\", 2)}, \".csv\")}\n{GROUPBY(\"POL1\")}",
+            "текст");
+
+        Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void IndentFieldTakesAWholeNumber()
+    {
+        var diagnostics = Validate(
+            "{FILENAME(\"a.csv\")}\n{GROUPBY(\"POL1\")}",
+            "{INDENT(\"много\")}");
+
+        Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void IndentFieldInsideAnotherFieldIsRejected()
+    {
+        var diagnostics = Validate(
+            "{FILENAME(\"a.csv\")}\n{GROUPBY(\"POL1\")}",
+            "{FORMAT(\"0.0\", {INDENT(2)})}");
+
+        Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     private static List<Diagnostic> ValidateWithSheets(string header, string body)
     {
         var parsed = TemplateParser.Parse($"[MDHEADER]\n{header}\n[/MDHEADER]\n{body}");
