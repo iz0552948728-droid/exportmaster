@@ -1,4 +1,4 @@
-﻿<#
+﻿﻿<#
 .SYNOPSIS
     Отправляет текущее состояние проекта в GitLab одним коммитом.
 
@@ -59,8 +59,13 @@ function Invoke-Git {
     return $result
 }
 
-if (Invoke-Git status --porcelain) {
-    throw 'В рабочей копии есть незафиксированные изменения. Отправлять в GitLab нужно то, что зафиксировано.'
+$pending = Invoke-Git status --porcelain
+if ($pending) {
+    # Список здесь обязателен: иначе непонятно, что именно держит выпуск.
+    Write-Host 'Незафиксированные изменения:' -ForegroundColor Yellow
+    $pending | ForEach-Object { Write-Host "    $_" }
+
+    throw 'Отправлять в GitLab нужно то, что зафиксировано. Зафиксируйте изменения в Visual Studio (вкладка «Изменения Git») либо отмените их и запустите снова.'
 }
 
 Write-Host "Запрашиваю состояние $Remote/$Branch…"
