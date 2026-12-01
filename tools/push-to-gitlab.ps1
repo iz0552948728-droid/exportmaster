@@ -59,6 +59,20 @@ function Invoke-Git {
     return $result
 }
 
+# Метка — имя ссылки git: пробелов в нём быть не может, а ввести их легко.
+if ($Tag) {
+    $Tag = $Tag.Trim()
+
+    if ($Tag -match '\s') {
+        throw "Метка «$Tag» содержит пробел, а git его не примет. Пишите слитно: v1.2."
+    }
+}
+
+# Адрес GitLab прописывается в каждой рабочей копии отдельно — проверяем до работы.
+if ((Invoke-Git remote) -notcontains $Remote) {
+    throw "Удалённый репозиторий «$Remote» в этой рабочей копии не прописан. Один раз выполните: git remote add $Remote http://<адрес GitLab>/<группа>/<проект>.git"
+}
+
 $pending = Invoke-Git status --porcelain
 if ($pending) {
     # Список здесь обязателен: иначе непонятно, что именно держит выпуск.
