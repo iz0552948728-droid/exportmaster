@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Отправляет текущее состояние проекта в GitLab одним коммитом.
 
@@ -12,6 +12,8 @@
 
 .PARAMETER Message
     Сообщение коммита. Многострочное записывается в переменную заранее.
+    Если не задано, скрипт спросит его сам — так работает запуск двойным
+    щелчком по push-to-gitlab.cmd.
 
 .PARAMETER Tag
     Необязательная метка, например v1.1. Ставится на новый коммит и отправляется.
@@ -24,13 +26,29 @@
         git remote add gitlab http://192.168.0.9/<группа>/<проект>.git
 #>
 param(
-    [Parameter(Mandatory = $true)][string] $Message,
+    [string] $Message,
     [string] $Tag,
     [string] $Remote = 'gitlab',
     [string] $Branch = 'main'
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Запуск двойным щелчком: рабочей папкой оказывается tools, а git нужен корень.
+Set-Location (Split-Path $PSScriptRoot -Parent)
+
+# Без параметров скрипт спрашивает сам: двойной щелчок по push-to-gitlab.cmd
+# не даёт возможности их передать.
+if (-not $Message) {
+    $Message = Read-Host 'Сообщение коммита (например: Версия от 01.12.2026)'
+    if (-not $Message) {
+        throw 'Без сообщения коммита отправлять нечего.'
+    }
+
+    if (-not $Tag) {
+        $Tag = Read-Host 'Метка версии, например v1.2 (можно оставить пустой)'
+    }
+}
 
 # Собственный вызов git: сам по себе он об ошибке не сообщит, только кодом возврата.
 function Invoke-Git {

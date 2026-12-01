@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Командный файл Windows исполняет cmd.exe: без CRLF он спотыкается.
+*.cmd text eol=crlf
+
 # Шаблоны и эталонные результаты сравниваются побайтно — не трогать.
 samples/** -text
 *.bin binary

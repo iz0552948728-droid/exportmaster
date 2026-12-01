@@ -96,7 +96,8 @@ dotnet publish src\ExportMaster.Formatter.Cli -c Release -r win-x64 ^
 git remote add gitlab http://192.168.0.9/<группа>/<проект>.git
 ```
 
-На каждый выпуск:
+На каждый выпуск — двойной щелчок по `tools\push-to-gitlab.cmd`: он спросит
+сообщение коммита и метку. То же самое из консоли:
 
 ```powershell
 .\tools\push-to-gitlab.ps1 -Message "Версия от 12.11.2026" -Tag v1.1
