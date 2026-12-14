@@ -1,6 +1,6 @@
 [MDHEADER]
-{FILENAME("meas_", {FIELD("AuxIdentifier")}, "_", {GROUPVALUE("POL1")}, ".xlsx")}
-{GROUPBY(POL1)}
+{FILENAME("meas_", {FIELD("AuxIdentifier")}, "_", {GROUPVALUE("BEAM")}, ".xlsx")}
+{GROUPBY(BEAM)}
 {GROUPSHEET(FREQ)}
 [/MDHEADER]
 Вид измерения: {FIELD("MeasurementType", 4)}
@@ -15,4 +15,4 @@
 Мощность: {FORMAT("0.00 дБм", {FIELD("P")}, 4)}
 Режим синхронизации: {FIELD("SyncModeType", 4)}
 
-{TABLE("POS", "DATA", "AMP", "0.000", ";")}
+{TABLE("POL1", "DATA", "AMP", "0.000", ";")}

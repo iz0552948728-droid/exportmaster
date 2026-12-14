@@ -10,12 +10,13 @@ namespace ExportMaster.Engine.Tests;
 /// Угловая ячейка таблицы: единицы колонок и строк через косую черту.
 /// </summary>
 /// <remarks>
-/// Образец ред. 1.5 от автора формата: цилиндрический скан на две поляризации.
-/// Единицы объявлены в описателях — безразмерная поляризация, герцы, метры, градусы.
+/// Образец от автора формата: сечение по двум лучам. Единицы объявлены
+/// в описателях — безразмерные лучи и поляризация, герцы у частоты, градусы
+/// у оси сбора данных.
 /// </remarks>
 public class TableCornerTests
 {
-    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa-1.5.mtx");
+    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa.mtx");
 
     private static RenderContext Context => new(new OutputSettings());
 
@@ -24,17 +25,17 @@ public class TableCornerTests
     [Fact]
     public void UnitsOfBothAxesAreSeparatedBySlash()
     {
-        // Движение по цилиндру в метрах, сбор данных по углу — в градусах.
-        Assert.Equal("м/град", Resolver.TableCorner(Dimensions.POS, Dimensions.DATA, Context));
-        Assert.Equal("град/м", Resolver.TableCorner(Dimensions.DATA, Dimensions.POS, Context));
+        // Частота в герцах — приведённых к гигагерцам, — сбор данных по углу в градусах.
+        Assert.Equal("ГГц/град", Resolver.TableCorner(Dimensions.FREQ, Dimensions.DATA, Context));
+        Assert.Equal("град/ГГц", Resolver.TableCorner(Dimensions.DATA, Dimensions.FREQ, Context));
     }
 
     [Fact]
     public void AxisWithoutAUnitLeavesItsSideEmpty()
     {
-        // У поляризации единица объявлена безразмерной.
+        // У поляризации и у лучей единица объявлена безразмерной.
         Assert.Equal("/град", Resolver.TableCorner(Dimensions.POL1, Dimensions.DATA, Context));
-        Assert.Equal("м/", Resolver.TableCorner(Dimensions.POS, Dimensions.POL1, Context));
+        Assert.Equal("град/", Resolver.TableCorner(Dimensions.DATA, Dimensions.BEAM, Context));
     }
 
     [Fact]

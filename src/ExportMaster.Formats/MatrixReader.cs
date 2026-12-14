@@ -167,15 +167,12 @@ public static class MatrixReader
     }
 
     /// <summary>
-    /// Разбирает описатели структуры, определяя раскладку по объявленному концу метаданных.
+    /// Разбирает описатели структуры и сверяется с объявленным концом метаданных.
     /// </summary>
     /// <remarks>
-    /// В ред. 1.4 в описатель добавлен байт единицы измерения, и файлы прежних редакций
-    /// короче ровно на один байт в каждом описателе. Поэтому на объявленное смещение конца
-    /// метаданных может попасть лишь одна из двух раскладок: длины различаются на число
-    /// описателей, то есть минимум на единицу. Если подходят обе — чего не должно случаться —
-    /// файл не читается: гадать о раскладке нельзя, ошибка здесь не уронит разбор,
-    /// а сдвинет значения осей.
+    /// Описатели обязаны закончиться ровно там, где по стандартному заголовку начинается
+    /// матрица. Расхождение означает, что раскладка понята неверно, и значения осей
+    /// поехали бы молча — поэтому файл не читается.
     /// </remarks>
     private static AxisDescriptor[] ReadAxes(
         ReadOnlySpan<byte> content,
@@ -184,72 +181,28 @@ public static class MatrixReader
         int blockCount,
         ByteOrderKind order)
     {
-        var withUnit = TryReadAxes(content, start, metadataSize, blockCount, order, withUnit: true, out var newer);
-        var withoutUnit = TryReadAxes(content, start, metadataSize, blockCount, order, withUnit: false, out var older);
-
-        if (withUnit && withoutUnit)
-        {
-            throw new MatrixFormatException(
-                "Описатели структуры читаются и с единицей измерения, и без неё: раскладка неоднозначна.");
-        }
-
-        if (withUnit)
-        {
-            return newer!;
-        }
-
-        if (withoutUnit)
-        {
-            return older!;
-        }
-
-        // Сообщение про новую раскладку: она основная, а прежняя поддерживается
-        // только ради уже снятых файлов.
-        TryReadAxes(content, start, metadataSize, blockCount, order, withUnit: true, out _, rethrow: true);
-
-        throw new MatrixFormatException(
-            $"Описатели структуры не укладываются в объявленный размер метаданных {metadataSize}.");
-    }
-
-    private static bool TryReadAxes(
-        ReadOnlySpan<byte> content,
-        int start,
-        int metadataSize,
-        int blockCount,
-        ByteOrderKind order,
-        bool withUnit,
-        out AxisDescriptor[]? axes,
-        bool rethrow = false)
-    {
-        axes = null;
-        var parsed = new AxisDescriptor[blockCount];
+        var axes = new AxisDescriptor[blockCount];
         var cursor = new Cursor(content, start) { LittleEndian = order == ByteOrderKind.LittleEndian };
 
-        try
+        for (var index = 0; index < blockCount; index++)
         {
-            for (var index = 0; index < blockCount; index++)
-            {
-                parsed[index] = ReadAxis(ref cursor, withUnit);
-            }
-        }
-        catch (MatrixFormatException) when (!rethrow)
-        {
-            return false;
+            axes[index] = ReadAxis(ref cursor);
         }
 
         if (cursor.Position != metadataSize)
         {
-            return false;
+            throw new MatrixFormatException(
+                $"Описатели структуры заканчиваются на {cursor.Position}, "
+                    + $"а по стандартному заголовку метаданные занимают {metadataSize} байт.");
         }
 
-        axes = parsed;
-        return true;
+        return axes;
     }
 
     /// <summary>
     /// Описатель одного измерения (ТЗ п. 4.2.1.2, элемент 5).
     /// </summary>
-    private static AxisDescriptor ReadAxis(ref Cursor cursor, bool withUnit)
+    private static AxisDescriptor ReadAxis(ref Cursor cursor)
     {
         var rawType = cursor.ReadByte();
 
@@ -274,18 +227,11 @@ public static class MatrixReader
             throw new MatrixFormatException($"Ось {type}: неизвестный тип данных списка значений.");
         }
 
-        // Единица измерения значений появилась в ред. 1.4; в файлах прежних редакций
-        // этого байта нет, и ось остаётся без объявленной единицы.
-        MeasureUnit? unit = null;
+        var rawUnit = cursor.ReadByte();
 
-        if (withUnit)
-        {
-            var rawUnit = cursor.ReadByte();
-
-            // Список единиц будет расти (ТЗ п. 4.2.1.2, элемент 5.5), поэтому незнакомый
-            // код — не отказ читать файл: ось просто останется без подписи.
-            unit = Enum.IsDefined((MeasureUnit)rawUnit) ? (MeasureUnit)rawUnit : null;
-        }
+        // Список единиц будет расти (ТЗ п. 4.2.1.2, элемент 5.5), поэтому незнакомый
+        // код — не отказ читать файл: ось просто останется без подписи.
+        MeasureUnit? unit = Enum.IsDefined((MeasureUnit)rawUnit) ? (MeasureUnit)rawUnit : null;
 
         // Размер массива значений этого описателя. По нему разбор сверяется с файлом,
         // а не только с собственными представлениями о длине значений.
@@ -365,22 +311,24 @@ public static class MatrixReader
         }
 
         var valuesPerPoint = nature == DataNature.Complex ? 2 : 1;
-        var expected = points * valuesPerPoint * sizeof(double);
+        var expected = points * valuesPerPoint * sizeof(float);
         var available = content.Length - offset;
 
         if (expected != available)
         {
             throw new MatrixFormatException(
                 $"Размер блока данных {available} байт не соответствует описанию: "
-                    + $"{points} точек по {valuesPerPoint * sizeof(double)} байт дают {expected}.");
+                    + $"{points} точек по {valuesPerPoint * sizeof(float)} байт дают {expected}.");
         }
 
+        // Значения матрицы — float (ТЗ ред. 1.6, п. 4.2.1.8). В памяти они хранятся
+        // как double: расширение точное, а весь расчёт величин идёт в двойной точности.
         var data = new double[points * valuesPerPoint];
         var cursor = new Cursor(content, offset) { LittleEndian = order == ByteOrderKind.LittleEndian };
 
         for (var index = 0; index < data.Length; index++)
         {
-            data[index] = cursor.ReadDouble();
+            data[index] = cursor.ReadSingle();
         }
 
         return new MatrixFile(nature, axes, data, header);

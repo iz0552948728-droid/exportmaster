@@ -11,7 +11,7 @@ namespace ExportMaster.Formats.Tests;
 /// </remarks>
 public class MeasurementHeaderTests
 {
-    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa_6.mtx");
+    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa.mtx");
 
     private static MeasurementHeader Sample => MatrixReader.Read(SamplePath).Header;
 

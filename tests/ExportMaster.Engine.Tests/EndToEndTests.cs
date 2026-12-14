@@ -17,7 +17,7 @@ public class EndToEndTests : IDisposable
     private const string Template = """
         [MDHEADER]
         {FILENAME("m_", {GROUPVALUE("BEAM")}, ".txt")}
-        {GROUPBY("BEAM")}
+        {GROUPBY("BEAM", "POL1")}
         {NEWLINE("LF")}
         [/MDHEADER]
         {TABLE("FREQ", "DATA", "AMP", "0.00", ";")}
@@ -50,7 +50,7 @@ public class EndToEndTests : IDisposable
     [Fact]
     public void KeyNamesTheCurrentValueOfTheGroupAxis()
     {
-        Assert.Equal("BEAM=Луч 0", Run().Lines[0].Key);
+        Assert.Equal("BEAM=Луч 0;POL1=V", Run().Lines[0].Key);
     }
 
     [Fact]
@@ -102,11 +102,11 @@ public class EndToEndTests : IDisposable
     [Fact]
     public void GroupByThatDoesNotLeaveTwoDimensionsIsRejected()
     {
-        // В образце три измерения, значит ось разбиения должна быть ровно одна.
+        // В образце четыре измерения, значит осей разбиения должно быть ровно две.
         var result = Run("""
             [MDHEADER]
             {FILENAME("a.txt")}
-            {GROUPBY("FREQ", "BEAM")}
+            {GROUPBY("FREQ")}
             [/MDHEADER]
             текст
             """);
@@ -121,7 +121,7 @@ public class EndToEndTests : IDisposable
         var result = Run("""
             [MDHEADER]
             {FILENAME("a.txt")}
-            {GROUPBY("POS")}
+            {GROUPBY("POS", "POL1")}
             [/MDHEADER]
             текст
             """);
@@ -171,7 +171,7 @@ public class EndToEndTests : IDisposable
         var result = Run("""
             [MDHEADER]
             {FILENAME("a.txt")}
-            {GROUPBY("DATA")}
+            {GROUPBY("DATA", "POL1")}
             {NEWLINE("LF")}
             [/MDHEADER]
             {TABLE("FREQ", "BEAM", "AMP", "0.00", ";")}
@@ -200,7 +200,7 @@ public class EndToEndTests : IDisposable
         var result = Run("""
             [MDHEADER]
             {FILENAME("a.txt")}
-            {GROUPBY("BEAM")}
+            {GROUPBY("BEAM", "POL1")}
             {NEWLINE("LF")}
             {DATEFORMAT("yyyy-MM-dd")}
             [/MDHEADER]
@@ -251,7 +251,7 @@ public class EndToEndTests : IDisposable
         var result = Run("""
             [MDHEADER]
             {FILENAME("m_", {GROUPVALUE("FREQ")}, ".csv")}
-            {GROUPBY("FREQ")}
+            {GROUPBY("FREQ", "POL1")}
             {NEWLINE("LF")}
             {DECIMAL(",")}
             [/MDHEADER]
@@ -260,7 +260,7 @@ public class EndToEndTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("m_20.000GHz.csv", result.Lines[0].File);
-        Assert.Equal("FREQ=20.000GHz", result.Lines[0].Key);
+        Assert.Equal("FREQ=20.000GHz;POL1=V", result.Lines[0].Key);
 
         // А в самом отчёте разделитель тот, что просили.
         var lines = File.ReadAllLines(Path.Combine(_target, "m_20.000GHz.csv"));
@@ -344,7 +344,7 @@ public class EndToEndTests : IDisposable
     private static string Header(string field) => $$"""
         [MDHEADER]
         {FILENAME("a.txt")}
-        {GROUPBY("BEAM")}
+        {GROUPBY("BEAM", "POL1")}
         {NEWLINE("LF")}
         [/MDHEADER]
         {{field}}
@@ -360,7 +360,7 @@ public class EndToEndTests : IDisposable
             TemplatePath = path,
             TargetDirectory = _target,
             Id = "1",
-            SourcePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa_6.mtx"),
+            SourcePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa.mtx"),
         });
     }
 

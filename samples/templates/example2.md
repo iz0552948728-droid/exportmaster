@@ -1,6 +1,6 @@
 [MDHEADER]
 {FILENAME("meas_", {FIELD("AuxIdentifier")}, "_", {GROUPVALUE("BEAM")}, ".txt")}
-{GROUPBY("BEAM")}
+{GROUPBY("BEAM", "POL1")}
 {ENCODING("UTF-8-BOM")}
 [/MDHEADER]
 Вид измерения: {FIELD("MeasurementType")}

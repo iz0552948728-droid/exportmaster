@@ -8,11 +8,12 @@ namespace ExportMaster.Formats.Tests;
 /// </summary>
 /// <remarks>
 /// Проверки идут по образцу от автора формата: выдуманный файл подтвердил бы только
-/// то, что читалка согласована сама с собой.
+/// то, что читалка согласована сама с собой. В образце четыре измерения —
+/// BEAM(2) × POL1(1) × FREQ(3) × DATA(1801), значения матрицы хранятся как float.
 /// </remarks>
 public class MatrixReaderTests
 {
-    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa_6.mtx");
+    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa.mtx");
 
     /// <summary>Смещение первого описателя структуры в образце.</summary>
     private const int FirstDescriptor = 137;
@@ -23,13 +24,14 @@ public class MatrixReaderTests
     public void SampleFileIsRead()
     {
         Assert.Equal(DataNature.Complex, Sample.Nature);
-        Assert.Equal(3, Sample.Axes.Count);
+        Assert.Equal(4, Sample.Axes.Count);
     }
 
     [Theory]
     [InlineData(0, Dimensions.BEAM, 2)]
-    [InlineData(1, Dimensions.FREQ, 3)]
-    [InlineData(2, Dimensions.DATA, 1801)]
+    [InlineData(1, Dimensions.POL1, 1)]
+    [InlineData(2, Dimensions.FREQ, 3)]
+    [InlineData(3, Dimensions.DATA, 1801)]
     public void AxesMatchTheDescriptors(int index, Dimensions type, int length)
     {
         var axis = Sample.Axes[index];
@@ -43,7 +45,7 @@ public class MatrixReaderTests
     {
         // В файле у такой оси ValueCount равен трём — это число хранимых значений,
         // а не число точек: точек от -90 до 90 с шагом 0.1 получается 1801.
-        var axis = Sample.Axes[2];
+        var axis = Sample.Axes[3];
 
         Assert.Equal(AxisValueSource.Range, axis.Source);
         Assert.Equal(1801, axis.Length);
@@ -56,7 +58,7 @@ public class MatrixReaderTests
     {
         // -90 + 0.1*1 в двоичной арифметике не точное число; двенадцати значащих
         // цифр хватает, чтобы наружу вышло -89.9, а не -89.90000000000001.
-        Assert.Equal("-89.9", Sample.Axes[2].TextAt(1));
+        Assert.Equal("-89.9", Sample.Axes[3].TextAt(1));
     }
 
     [Fact]
@@ -74,17 +76,48 @@ public class MatrixReaderTests
     [Fact]
     public void FrequencyRangeIsReadInHertz()
     {
-        var axis = Sample.Axes[1];
+        var axis = Sample.Axes[2];
 
         Assert.Equal(20_000_000_000d, axis.NumberAt(0));
         Assert.Equal(30_000_000_000d, axis.NumberAt(1));
         Assert.Equal(40_000_000_000d, axis.NumberAt(2));
     }
 
+    [Theory]
+    [InlineData(0, MeasureUnit.None)]
+    [InlineData(1, MeasureUnit.None)]
+    [InlineData(2, MeasureUnit.Hertz)]
+    [InlineData(3, MeasureUnit.Degrees)]
+    public void UnitIsReadFromEachDescriptor(int index, MeasureUnit unit)
+    {
+        Assert.Equal(unit, Sample.Axes[index].Unit);
+    }
+
+    [Fact]
+    public void DeclaredUnitIsUsedEvenWhenTheDataAxisFieldIsNotSet()
+    {
+        // Единица приходит из описателя, а не выводится из поля DataAxis заголовка:
+        // прежнее правило работало только для оси сбора данных и только по догадке.
+        var matrix = Sample;
+
+        Assert.Equal(MeasureUnit.Degrees, matrix.UnitOf(Dimensions.DATA));
+        Assert.Equal(MeasureUnit.Hertz, matrix.UnitOf(Dimensions.FREQ));
+    }
+
+    [Fact]
+    public void UnknownUnitCodeLeavesTheAxisWithoutOne()
+    {
+        // Список единиц объявлен растущим, поэтому незнакомый код — не отказ читать файл.
+        var content = File.ReadAllBytes(SamplePath);
+        content[FirstDescriptor + 5] = 42; // единица первого описателя
+
+        Assert.Null(MatrixReader.Read(content).Axes[0].Unit);
+    }
+
     [Fact]
     public void PointCountIsProductOfAxisLengths()
     {
-        Assert.Equal(2 * 3 * 1801, Sample.PointCount);
+        Assert.Equal(2 * 1 * 3 * 1801, Sample.PointCount);
     }
 
     [Fact]
@@ -94,10 +127,43 @@ public class MatrixReaderTests
     }
 
     [Fact]
+    public void ValuesAreReadAsSingle()
+    {
+        // Матрица хранится как float (ТЗ ред. 1.6, п. 4.2.1.8): четыре байта на значение.
+        var content = File.ReadAllBytes(SamplePath);
+        var dataOffset = BitConverter.ToInt32(content, 4);
+
+        Assert.Equal(
+            Sample.PointCount * Sample.ValuesPerPoint * sizeof(float),
+            content.Length - dataOffset);
+
+        // Прочитанное значение переживает обратное сужение до float без потерь —
+        // будь оно прочитано как double, байты сложились бы в произвольное число.
+        var value = Sample.ValueAt([0, 0, 0, 0]);
+
+        Assert.Equal((float)value.Real, value.Real);
+        Assert.Equal((float)value.Imaginary, value.Imaginary);
+    }
+
+    [Fact]
+    public void DataOfTheFormerWidthIsRejected()
+    {
+        // Файлы прежней разрядности (double) не читаются: блок вдвое длиннее
+        // объявленного, и это ловится до разбора значений.
+        var content = File.ReadAllBytes(SamplePath);
+        var dataOffset = BitConverter.ToInt32(content, 4);
+        var doubled = content.Concat(content.Skip(dataOffset)).ToArray();
+
+        var error = Assert.Throws<MatrixFormatException>(() => MatrixReader.Read(doubled));
+
+        Assert.Contains("Размер блока данных", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FirstPointMatchesTheFileContent()
     {
         // Значение сверено с байтами файла напрямую.
-        var value = Sample.ValueAt([0, 0, 0]);
+        var value = Sample.ValueAt([0, 0, 0, 0]);
 
         Assert.Equal(2.36844e-05, value.Real, 10);
         Assert.Equal(4.19301e-05, value.Imaginary, 10);
@@ -110,8 +176,8 @@ public class MatrixReaderTests
         // поэтому переход по ней сдвигает смещение на одну точку.
         var matrix = Sample;
 
-        var first = matrix.ValueAt([0, 0, 0]);
-        var alongData = matrix.ValueAt([0, 0, 1]);
+        var first = matrix.ValueAt([0, 0, 0, 0]);
+        var alongData = matrix.ValueAt([0, 0, 0, 1]);
 
         Assert.NotEqual(first, alongData);
         Assert.Equal(-1.92659e-06, alongData.Real, 10);
@@ -121,15 +187,16 @@ public class MatrixReaderTests
     public void AxisIsFoundByType()
     {
         Assert.Equal(0, Sample.IndexOfAxis(Dimensions.BEAM));
-        Assert.Equal(1, Sample.IndexOfAxis(Dimensions.FREQ));
-        Assert.Equal(2, Sample.IndexOfAxis(Dimensions.DATA));
+        Assert.Equal(1, Sample.IndexOfAxis(Dimensions.POL1));
+        Assert.Equal(2, Sample.IndexOfAxis(Dimensions.FREQ));
+        Assert.Equal(3, Sample.IndexOfAxis(Dimensions.DATA));
         Assert.Equal(-1, Sample.IndexOfAxis(Dimensions.POS));
     }
 
     [Fact]
     public void IndexOutsideAxisIsRejected()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Sample.ValueAt([0, 0, 1801]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Sample.ValueAt([0, 0, 0, 1801]));
     }
 
     [Fact]
@@ -174,7 +241,7 @@ public class MatrixReaderTests
             // Размер массива значений объявлен в самом описателе; расхождение означает,
             // что состав значений понят неверно, и следующий описатель поедет.
             var content = File.ReadAllBytes(SamplePath);
-            content[FirstDescriptor + 5] = 19; // размер значений первого описателя, было 18
+            content[FirstDescriptor + 6] = 19; // размер значений первого описателя, было 18
 
             var error = Assert.Throws<MatrixFormatException>(() => MatrixReader.Read(content));
             Assert.Contains("размер", error.Message, StringComparison.Ordinal);
@@ -190,91 +257,5 @@ public class MatrixReaderTests
 
             Assert.Throws<MatrixFormatException>(() => MatrixReader.Read(content));
         }
-    }
-}
-
-/// <summary>
-/// Описатели редакции 1.5: единица измерения значений перед размером массива.
-/// </summary>
-/// <remarks>
-/// Образец от автора формата: цилиндрический скан на две поляризации.
-/// </remarks>
-public class DescriptorUnits
-{
-    private static readonly string SamplePath = Path.Combine(AppContext.BaseDirectory, "samples", "aaa-1.5.mtx");
-
-    private static readonly string PreviousEditionPath =
-        Path.Combine(AppContext.BaseDirectory, "samples", "aaa_6.mtx");
-
-    private static MatrixFile Sample => MatrixReader.Read(SamplePath);
-
-    [Theory]
-    [InlineData(0, Dimensions.POL1, 2)]
-    [InlineData(1, Dimensions.FREQ, 21)]
-    [InlineData(2, Dimensions.POS, 59)]
-    [InlineData(3, Dimensions.DATA, 33)]
-    public void AxesMatchTheDescriptors(int index, Dimensions type, int length)
-    {
-        var axis = Sample.Axes[index];
-
-        Assert.Equal(type, axis.Type);
-        Assert.Equal(length, axis.Length);
-    }
-
-    [Theory]
-    [InlineData(0, MeasureUnit.None)]
-    [InlineData(1, MeasureUnit.Hertz)]
-    [InlineData(2, MeasureUnit.Meters)]
-    [InlineData(3, MeasureUnit.Degrees)]
-    public void UnitIsReadFromEachDescriptor(int index, MeasureUnit unit)
-    {
-        Assert.Equal(unit, Sample.Axes[index].Unit);
-    }
-
-    [Fact]
-    public void PointCountIsProductOfAxisLengths()
-    {
-        Assert.Equal(2 * 21 * 59 * 33, Sample.PointCount);
-    }
-
-    [Fact]
-    public void DeclaredUnitIsUsedEvenWhenTheDataAxisFieldIsNotSet()
-    {
-        // Единица приходит из описателя, а не выводится из поля DataAxis заголовка:
-        // прежнее правило работало только для оси сбора данных и только по догадке.
-        var matrix = Sample;
-
-        Assert.Equal(MeasureUnit.Degrees, matrix.UnitOf(Dimensions.DATA));
-        Assert.Equal(MeasureUnit.Meters, matrix.UnitOf(Dimensions.POS));
-    }
-
-    [Fact]
-    public void UnknownUnitCodeLeavesTheAxisWithoutOne()
-    {
-        // Список единиц объявлен растущим, поэтому незнакомый код — не отказ читать файл.
-        var content = File.ReadAllBytes(SamplePath);
-        content[154 + 5] = 42; // единица первого описателя
-
-        Assert.Null(MatrixReader.Read(content).Axes[0].Unit);
-    }
-
-    [Fact]
-    public void FileOfThePreviousEditionIsStillRead()
-    {
-        var matrix = MatrixReader.Read(PreviousEditionPath);
-
-        Assert.All(matrix.Axes, axis => Assert.Null(axis.Unit));
-
-        // Единица оси сбора данных берётся из заголовка, как и прежде.
-        Assert.Equal(MeasureUnit.Degrees, matrix.UnitOf(Dimensions.DATA));
-    }
-
-    [Fact]
-    public void SizeThatFitsNeitherLayoutIsRejected()
-    {
-        var content = File.ReadAllBytes(SamplePath);
-        content[4] = 255; // размер метаданных, было 270
-
-        Assert.Throws<MatrixFormatException>(() => MatrixReader.Read(content));
     }
 }

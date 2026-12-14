@@ -17,13 +17,13 @@ dotnet build
 dotnet test
 ```
 
-288 тестов, все должны быть зелёными. Если их заметно меньше — часть проектов
+284 теста, все должны быть зелёными. Если их заметно меньше — часть проектов
 не загрузилась: закройте решение, удалите папку `.vs` и откройте заново.
 
 ## Запуск
 
 ```bash
-ExportMaster.Formatter.Cli /source samples/data/aaa-1.5.mtx \
+ExportMaster.Formatter.Cli /source samples/data/aaa.mtx \
                            /md samples/templates/example2.md \
                            /target out /id 42
 ```
