@@ -107,6 +107,8 @@ public sealed class MatrixValueResolver : IValueResolver
             : HeaderLabels.Of(_matrix.UnitOf(axis) ?? MeasureUnit.None);
     }
 
+    public bool IsPairFunction(string function) => QuantityFunctions.IsPair(function);
+
     public ResolvedValue Cell(
         string function,
         Dimensions columnAxis,
@@ -309,6 +311,13 @@ public sealed class MatrixValueResolver : IValueResolver
 
     private ResolvedValue ApplyQuantity(string function, Complex value, RenderContext context, SourceSpan span)
     {
+        // Парная величина даёт два числа: каждое проходит те же правила вывода,
+        // в том числе замену NaN словами.
+        if (QuantityFunctions.EvaluatePair(function, value) is { } pair)
+        {
+            return ResolvedValue.Pair(Number(pair.First, context), Number(pair.Second, context));
+        }
+
         var result = QuantityFunctions.Evaluate(function, value);
 
         if (result is null)

@@ -160,7 +160,12 @@ public sealed class FormattingService
             }
             else
             {
-                content = renderer.Render(document.Body, sheetContext, local);
+                // Разделение на столбцы — свойство csv: в нём пара значений занимает
+                // два столбца, как в книге, а в сплошном тексте писать их некуда,
+                // и составляющие разделяет косая черта.
+                var sink = new TextSink(sheetContext.Settings.NewLine, columns: IsColumnText(fileName));
+                renderer.RenderTo(sink, document.Body, sheetContext, local);
+                content = sink.ToString();
             }
         }
 
@@ -209,6 +214,10 @@ public sealed class FormattingService
     /// <summary>Форма выходного файла выбирается по расширению из поля FILENAME.</summary>
     private static bool IsWorkbook(string fileName) =>
         fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Текстовый файл, разделённый на столбцы, — это csv.</summary>
+    private static bool IsColumnText(string fileName) =>
+        fileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Имя листа: значения осей разбиения листов через пробел. Книга из одного листа

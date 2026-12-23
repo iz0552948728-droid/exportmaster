@@ -116,7 +116,21 @@ public sealed class TemplateRenderer
             sink.Indent(indent);
         }
 
-        sink.Text(Evaluate(call, context, diagnostics).Text);
+        Write(sink, Evaluate(call, context, diagnostics), format: null);
+    }
+
+    /// <summary>
+    /// Пишет вычисленное значение: пару — приёмнику как пару, остальное — текстом.
+    /// </summary>
+    private static void Write(IOutputSink sink, ResolvedValue value, string? format)
+    {
+        if (value.Second is not { } second)
+        {
+            sink.Text(value.Text);
+            return;
+        }
+
+        sink.Pair(value.Text, value.Number, second.Text, second.Number, format);
     }
 
     /// <summary><c>INDENT(число)</c> — число столбцов; при ошибке возвращает null.</summary>
@@ -207,6 +221,19 @@ public sealed class TemplateRenderer
 
         var value = EvaluateArgument(arguments[1], context, diagnostics);
 
+        // У пары чисел два, а строка формата одна и применяется к значению целиком:
+        // молча отформатировать первое и потерять второе — худший из исходов.
+        if (value.Second is not null)
+        {
+            diagnostics.Add(Diagnostic.Error(
+                DiagnosticCode.ExpectedArgument,
+                $"Значение внутри {FormatField} даёт две составляющие; "
+                    + "формат задают каждой из них отдельно либо четвёртым аргументом TABLE.",
+                arguments[1].Span));
+
+            return ResolvedValue.Unset(context.Settings.UnsetText);
+        }
+
         // Незаданное значение форматированию не подлежит: оно выводится словами
         // (ТЗ п. 4.4.7). Строка формата тут ни при чём — форматировать нечего.
         if (value.IsUnset || value.Number is { } missing && double.IsNaN(missing))
@@ -268,6 +295,11 @@ public sealed class TemplateRenderer
         var columns = _resolver.AxisLength(columnAxis.Value, context);
         var rows = _resolver.AxisLength(rowAxis.Value, context);
 
+        // Парная функция занимает по два столбца на колонку оси, поэтому строка
+        // заголовков разрежается пустыми ячейками: подпись обязана стоять над той
+        // половиной, где записана действительная часть.
+        var paired = _resolver.IsPairFunction(function);
+
         sink.BeginTable(delimiter);
 
         // Строка заголовков: значения оси колонок приходят из данных, вписать их
@@ -278,6 +310,11 @@ public sealed class TemplateRenderer
         for (var column = 0; column < columns; column++)
         {
             sink.Cell(_resolver.AxisHeader(columnAxis.Value, column, context), null, null);
+
+            if (paired)
+            {
+                sink.Cell(string.Empty, null, null);
+            }
         }
 
         for (var row = 0; row < rows; row++)
@@ -291,19 +328,61 @@ public sealed class TemplateRenderer
             {
                 var value = _resolver.Cell(function, columnAxis.Value, column, rowAxis.Value, row, context);
 
-                if (!value.IsUnset && value.Number is { } number && format is not null)
-                {
-                    sink.Cell(number.ToString(format.Value, context.Settings.NumberFormat), number, format.Value);
-                }
-                else
-                {
-                    sink.Cell(value.Text, null, null);
-                }
+                WriteCell(sink, value, format, context);
             }
         }
 
         sink.EndTable();
     }
+
+    /// <summary>
+    /// Пишет ячейку таблицы, применяя формат четвёртого аргумента <c>TABLE</c>.
+    /// </summary>
+    /// <remarks>
+    /// Формат применяется к каждой составляющей пары: у действительной и мнимой
+    /// частей он один и тот же — это одна и та же величина.
+    /// </remarks>
+    private static void WriteCell(
+        IOutputSink sink,
+        ResolvedValue value,
+        StringArgument? format,
+        RenderContext context)
+    {
+        if (value.Second is { } second)
+        {
+            sink.Pair(
+                Formatted(value.Text, value.Number, value.IsUnset, format, context),
+                Number(value.Number, value.IsUnset, format),
+                Formatted(second.Text, second.Number, second.IsUnset, format, context),
+                Number(second.Number, second.IsUnset, format),
+                format?.Value);
+
+            return;
+        }
+
+        if (!value.IsUnset && value.Number is { } number && format is not null)
+        {
+            sink.Cell(number.ToString(format.Value, context.Settings.NumberFormat), number, format.Value);
+            return;
+        }
+
+        sink.Cell(value.Text, null, null);
+    }
+
+    /// <summary>Представление значения ячейки: по формату, если он применим.</summary>
+    private static string Formatted(
+        string text,
+        double? number,
+        bool isUnset,
+        StringArgument? format,
+        RenderContext context) =>
+        !isUnset && number is { } value && format is not null
+            ? value.ToString(format.Value, context.Settings.NumberFormat)
+            : text;
+
+    /// <summary>Число ячейки — только там, где оно и выводится числом.</summary>
+    private static double? Number(double? number, bool isUnset, StringArgument? format) =>
+        !isUnset && format is not null ? number : null;
 
     private static Dimensions? ReadAxis(Argument argument)
     {

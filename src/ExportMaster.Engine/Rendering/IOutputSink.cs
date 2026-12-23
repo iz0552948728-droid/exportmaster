@@ -34,6 +34,20 @@ public interface IOutputSink
     /// <param name="format">Строка формата из шаблона, если она задана.</param>
     void Cell(string text, double? number, string? format);
 
+    /// <summary>
+    /// Пара значений — обе составляющие комплексного числа.
+    /// </summary>
+    /// <remarks>
+    /// В сплошном тексте пара пишется через косую черту, в столбцах — в соседние
+    /// ячейки. Выбор делает приёмник: это свойство формы файла, а не значения.
+    /// </remarks>
+    /// <param name="first">Готовое представление первой составляющей.</param>
+    /// <param name="firstNumber">Само число первой составляющей, если оно есть.</param>
+    /// <param name="second">Готовое представление второй составляющей.</param>
+    /// <param name="secondNumber">Само число второй составляющей, если оно есть.</param>
+    /// <param name="format">Строка формата из шаблона, если она задана.</param>
+    void Pair(string first, double? firstNumber, string second, double? secondNumber, string? format);
+
     /// <summary>Конец табличной подстановки.</summary>
     void EndTable();
 }

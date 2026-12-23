@@ -12,7 +12,23 @@ namespace ExportMaster.Engine.Data;
 public static class QuantityFunctions
 {
     /// <summary>Известно ли имя величины.</summary>
-    public static bool IsKnown(string name) => name is "AMP" or "MAG" or "PHASE" or "RE" or "IM";
+    public static bool IsKnown(string name) =>
+        name is "AMP" or "MAG" or "PHASE" or "RE" or "IM" or "REIM";
+
+    /// <summary>
+    /// Даёт ли величина обе составляющие комплексного числа сразу.
+    /// </summary>
+    /// <remarks>
+    /// Такая величина занимает два столбца, поэтому её приходится знать и выводу:
+    /// заголовок колонки должен стоять над первым из них.
+    /// </remarks>
+    public static bool IsPair(string name) => name is "REIM";
+
+    /// <summary>
+    /// Обе составляющие комплексного числа; для непарной величины — <c>null</c>.
+    /// </summary>
+    public static (double First, double Second)? EvaluatePair(string name, Complex value) =>
+        IsPair(name) ? (value.Real, value.Imaginary) : null;
 
     /// <summary>Вычисляет величину; для неизвестного имени возвращает <c>null</c>.</summary>
     public static double? Evaluate(string name, Complex value) => name switch

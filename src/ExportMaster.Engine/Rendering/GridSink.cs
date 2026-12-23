@@ -64,6 +64,13 @@ public sealed class GridSink : IOutputSink
         _row.Add(new GridCell(text ?? string.Empty, number, format));
     }
 
+    /// <summary>Пара значений: в книге это две соседние ячейки.</summary>
+    public void Pair(string first, double? firstNumber, string second, double? secondNumber, string? format)
+    {
+        Cell(first, firstNumber, format);
+        Cell(second, secondNumber, format);
+    }
+
     public void EndTable()
     {
     }

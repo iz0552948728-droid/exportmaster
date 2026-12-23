@@ -95,6 +95,28 @@ public class WorkbookTests : IDisposable
     }
 
     [Fact]
+    public void PairFunctionTakesTwoCellsAndKeepsHeadersAligned()
+    {
+        // REIM даёт две составляющие, и в книге они занимают соседние ячейки.
+        // Подпись колонки обязана стоять над действительной частью.
+        var result = Run(Template.Replace("\"AMP\", \"0.000\"", "\"REIM\", \"0.000000000000\"", StringComparison.Ordinal));
+
+        Assert.Equal(0, result.ExitCode);
+
+        var header = Row("m_Луч 0.xlsx", sheet: 0, row: 3);
+        var first = Row("m_Луч 0.xlsx", sheet: 0, row: 4);
+
+        // Ось колонок — поляризация, у неё одно значение: заголовок в B, пусто в C.
+        Assert.Equal("V", header["B4"]);
+        Assert.Equal(string.Empty, header["C4"]);
+
+        // Под ними — действительная и мнимая части точки [луч 0, V, 20 ГГц, −90°],
+        // сверенные с байтами образца независимо.
+        Assert.Equal(2.36844E-05, double.Parse(first["B5"], System.Globalization.CultureInfo.InvariantCulture), 10);
+        Assert.Equal(4.19301E-05, double.Parse(first["C5"], System.Globalization.CultureInfo.InvariantCulture), 10);
+    }
+
+    [Fact]
     public void SheetsAreRefusedForATextFile()
     {
         // В текстовом файле листов не бывает — молча склеивать их нельзя.

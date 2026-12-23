@@ -44,6 +44,16 @@ public interface IValueResolver
     /// </remarks>
     string TableCorner(Dimensions columnAxis, Dimensions rowAxis, RenderContext context);
 
+    /// <summary>
+    /// Даёт ли функция данных две составляющие на одно значение — как <c>REIM</c>.
+    /// </summary>
+    /// <remarks>
+    /// Рендереру это нужно до первой ячейки: парная функция занимает два столбца,
+    /// и строку заголовков надо разредить так, чтобы подпись колонки стояла над
+    /// действительной частью, а не разъехалась с ней.
+    /// </remarks>
+    bool IsPairFunction(string function);
+
     /// <summary>Значение ячейки таблицы на пересечении колонки и строки.</summary>
     ResolvedValue Cell(
         string function,

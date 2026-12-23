@@ -1,4 +1,5 @@
 using ExportMaster.Core;
+using ExportMaster.Engine.Data;
 using ExportMaster.Engine.Rendering;
 using ExportMaster.Formats;
 using ExportMaster.Template.Diagnostics;
@@ -72,6 +73,7 @@ public static class SemanticValidator
 
             // В заголовке столбцов нет: ни отступ, ни INDENT там ничего не значат.
             CheckIndentPlacement(field, allowedOnRoot: false, diagnostics);
+            CheckPairPlacement(field, allowedOnRoot: false, diagnostics);
         }
 
         foreach (var node in document.Body.OfType<CallNode>())
@@ -82,6 +84,41 @@ public static class SemanticValidator
             }
 
             CheckIndentPlacement(node, allowedOnRoot: true, diagnostics);
+            CheckPairPlacement(node, allowedOnRoot: true, diagnostics);
+        }
+    }
+
+    /// <summary>
+    /// Парная величина даёт два значения, поэтому стоит в строке шаблона сама по себе.
+    /// </summary>
+    /// <remarks>
+    /// В имя файла и в имя листа пара не годится: там нужно одно значение. Внутри
+    /// другого поля второй составляющей деться некуда, и она пропала бы молча.
+    /// Внутри <c>TABLE</c> парная величина, наоборот, уместна — но там она задаётся
+    /// именем функции, а не вложенным полем.
+    /// </remarks>
+    private static void CheckPairPlacement(CallNode root, bool allowedOnRoot, List<Diagnostic> diagnostics)
+    {
+        foreach (var call in Descend(root))
+        {
+            if (!QuantityFunctions.IsPair(call.Name))
+            {
+                continue;
+            }
+
+            if (allowedOnRoot && ReferenceEquals(call, root))
+            {
+                continue;
+            }
+
+            diagnostics.Add(Diagnostic.Error(
+                DiagnosticCode.ExpectedArgument,
+                allowedOnRoot
+                    ? $"Функция {call.Name} даёт две составляющие и не может стоять внутри другого поля: "
+                        + "её записывают в строке шаблона саму по себе."
+                    : $"Функция {call.Name} даёт две составляющие, а в заголовке шаблона "
+                        + "нужно одно значение.",
+                call.Span));
         }
     }
 

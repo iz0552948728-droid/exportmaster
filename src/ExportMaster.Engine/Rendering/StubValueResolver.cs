@@ -1,5 +1,6 @@
 using System.Globalization;
 using ExportMaster.Core;
+using ExportMaster.Engine.Data;
 using ExportMaster.Template.Diagnostics;
 using ExportMaster.Template.Parsing.Ast;
 
@@ -31,6 +32,15 @@ public sealed class StubValueResolver : IValueResolver
     {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(context);
+
+        // Парная величина и в заглушках остаётся парой: иначе форма файла,
+        // ради которой заглушки и нужны, разошлась бы с настоящей на один столбец.
+        if (QuantityFunctions.IsPair(call.Name) && !context.CompactStubs)
+        {
+            return ResolvedValue.Pair(
+                Resolve(new CallNode("RE", call.Arguments, call.Span), context),
+                Resolve(new CallNode("IM", call.Arguments, call.Span), context));
+        }
 
         if (context.CompactStubs)
         {
@@ -94,6 +104,8 @@ public sealed class StubValueResolver : IValueResolver
             ? $"{Open}{axis}#{index + 1}{Close}"
             : $"{axis}#{(index + 1).ToString(CultureInfo.InvariantCulture)}";
     }
+
+    public bool IsPairFunction(string function) => QuantityFunctions.IsPair(function);
 
     /// <summary>Единицу измерения брать неоткуда: файла данных нет.</summary>
     public string TableCorner(Dimensions columnAxis, Dimensions rowAxis, RenderContext context)
